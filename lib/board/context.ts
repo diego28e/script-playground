@@ -4,10 +4,11 @@ import { lessonTextFor, type ChallengePart } from "@/lib/lesson-sections";
 import { readProfile } from "@/lib/voice/profile";
 import { preferencesOf, type Preferences } from "@/lib/preferences";
 
-// What the whiteboard teacher is told about a session (docs/whiteboard-contract.md, "The context"): the skill, the part
-// of the lesson that teaches it, its prerequisites and what comes next with the learner's state in each, the learner's
-// profile, their recent practice on the skill, what earlier whiteboard sessions on it found, and their own preferences
-// for how to teach them, word for word (lib/preferences.ts).
+// What the whiteboard teacher is told about a session (docs/whiteboard-contract.md, "The context"): the skill, the
+// lesson it belongs to, the lesson's other skills (each has a board of its own, so this one stays inside its skill), its
+// prerequisites and what comes next with the learner's state in each, the learner's profile, their recent practice on
+// the skill, what earlier whiteboard sessions on it found, and their own preferences for how to teach them, word for
+// word (lib/preferences.ts).
 
 const LESSON_CHARS = 12_000;
 /**
@@ -22,16 +23,31 @@ const PROFILE_CHARS = 4_000;
 const RECENT_ANSWERS = 5;
 const EARLIER_SESSIONS = 3;
 const FIELD_CHARS = 600;
+const SIBLING_CHARS = 300;
+const SIBLING_TAUGHT = 4;
 
 export type SkillStateName = "new" | "learning" | "reviewing" | "secure";
 
 export type BoardObjective = { text: string; met: boolean; untickedByLearner: boolean };
 export type BoardSummary = { taught: string[]; learnerDid: string[]; struggles: string[]; readyToPractise: boolean; profileNotes: string[]; objectives?: BoardObjective[] };
 
+/**
+ * One of the lesson's skills, in the lesson's order: the board's own (`current`) and the others, each taught on a board
+ * of its own. `board` is the newest board the teacher finished on it with this learner, and what it taught.
+ */
+export type BoardLessonSkill = {
+  key: string;
+  label: string;
+  description: string;
+  state: SkillStateName;
+  current: boolean;
+  board: { when: string; taught: string[] } | null;
+};
+
 export type BoardContext = {
   session: { id: string; kind: "skill" | "lesson"; language: "es" | "en"; resume: boolean };
   course: { title: string; code: string };
-  lesson: { code: string | null; title: string; objectives: string[]; text: string };
+  lesson: { code: string | null; title: string; objectives: string[]; text: string; skills: BoardLessonSkill[] };
   skill: {
     key: string;
     label: string;
@@ -102,6 +118,38 @@ export function summaryText(summary: unknown, language: "es" | "en"): string | n
   return text ? clip(`${text}.`, 1_500) : null;
 }
 
+/**
+ * The lesson's skills for a skill's board. A lesson's skills share its objectives and its text, so without this list
+ * every board of the lesson was the same lesson again (2026-11-27: three boards on 00.04, three checklists of the whole
+ * lesson). `ended` is the learner's finished boards on the lesson, newest first.
+ */
+export function lessonSkillList(
+  skills: { key: string; labelEs: string; labelEn: string; descriptionEs: string; descriptionEn: string }[],
+  ended: { skillKey: string | null; endedAt: Date | null; summary: unknown }[],
+  state: PracticeState | null,
+  currentKey: string,
+  language: "es" | "en",
+): BoardLessonSkill[] {
+  const es = language === "es";
+  return skills.map((skill) => {
+    const row = ended.find((entry) => entry.skillKey === skill.key && entry.endedAt && entry.summary && typeof entry.summary === "object");
+    const taught = row ? (row.summary as { taught?: unknown }).taught : null;
+    return {
+      key: skill.key,
+      label: es ? skill.labelEs : skill.labelEn,
+      description: clip(es ? skill.descriptionEs : skill.descriptionEn, SIBLING_CHARS),
+      state: stateName(state, skill.key),
+      current: skill.key === currentKey,
+      board: row?.endedAt
+        ? {
+            when: row.endedAt.toISOString().slice(0, 10),
+            taught: (Array.isArray(taught) ? taught : []).filter((line): line is string => typeof line === "string").slice(0, SIBLING_TAUGHT).map((line) => clip(line, SIBLING_CHARS)),
+          }
+        : null,
+    };
+  });
+}
+
 /** The context for one session, or null when it doesn't exist. */
 export async function boardContext(sid: string): Promise<{ context: BoardContext; closed: boolean } | null> {
   const session = await prisma.boardSession.findUnique({
@@ -123,7 +171,7 @@ export async function boardContext(sid: string): Promise<{ context: BoardContext
   if (!session) return null;
   const language = session.language === "es" ? "es" : "en";
 
-  const [text, profile, learner, skill, earlier, preferences] = await Promise.all([
+  const [text, profile, learner, skill, earlier, preferences, lessonSkills, lessonBoards] = await Promise.all([
     lessonTextFor(session.course, session.lesson, LESSON_CHARS, CHALLENGE),
     readProfile(session.userId, session.courseId, language),
     prisma.practiceLearner.findFirst({ where: { userId: session.userId, courseId: session.courseId }, select: { id: true, state: true } }),
@@ -150,6 +198,21 @@ export async function boardContext(sid: string): Promise<{ context: BoardContext
       select: { summary: true },
     }),
     preferencesOf(session.userId),
+    session.skillKey
+      ? prisma.practiceSkill.findMany({
+          where: { lessonId: session.lessonId },
+          orderBy: { position: "asc" },
+          select: { key: true, labelEs: true, labelEn: true, descriptionEs: true, descriptionEn: true },
+        })
+      : [],
+    session.skillKey
+      ? prisma.boardSession.findMany({
+          where: { userId: session.userId, lessonId: session.lessonId, skillKey: { not: null }, status: "ENDED", id: { not: session.id } },
+          orderBy: { endedAt: "desc" },
+          take: 50,
+          select: { skillKey: true, endedAt: true, summary: true },
+        })
+      : [],
   ]);
   const state = (learner?.state ?? null) as PracticeState | null;
   const label = (entry: { labelEs: string; labelEn: string }) => (language === "es" ? entry.labelEs : entry.labelEn);
@@ -169,7 +232,15 @@ export async function boardContext(sid: string): Promise<{ context: BoardContext
     context: {
       session: { id: session.id, kind: session.skillKey ? "skill" : "lesson", language, resume: Boolean(session.didactraSession) },
       course: { title: session.course.title, code: session.course.practiceLanguage },
-      lesson: { code: session.lesson.code, title: session.lesson.title, objectives: session.lesson.objectives, text: text ?? "" },
+      lesson: {
+        code: session.lesson.code,
+        title: session.lesson.title,
+        // The lesson's objectives are the whole lesson's. A skill's board teaches one skill of it, and a list of the
+        // lesson's objectives became its checklist every time, so only a lesson's own board gets them.
+        objectives: session.skillKey ? [] : session.lesson.objectives,
+        text: text ?? "",
+        skills: session.skillKey ? lessonSkillList(lessonSkills, lessonBoards, state, session.skillKey, language) : [],
+      },
       skill: skill
         ? {
             key: skill.key,

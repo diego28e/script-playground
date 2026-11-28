@@ -87,8 +87,12 @@ The answer (200, JSON). Text fields are in the session's language, except code a
   "lesson": {
     "code": "01.04",
     "title": "…",
-    "objectives": ["…"],
-    "text": "the part of the lesson that teaches this skill, up to 12,000 characters (37,000 for a challenge lesson)"
+    "objectives": [],
+    "text": "the lesson's text, up to 12,000 characters (37,000 for a challenge lesson)",
+    "skills": [
+      { "key": "explain-package-manager-field", "label": "…", "description": "…", "state": "learning", "current": true, "board": null },
+      { "key": "…", "label": "…", "description": "…", "state": "new", "current": false, "board": { "when": "2026-11-27", "taught": ["…"] } }
+    ]
   },
   "skill": {
     "key": "explain-package-manager-field",
@@ -117,6 +121,17 @@ The answer (200, JSON). Text fields are in the session's language, except code a
 
 - **`kind`** is `skill` or `lesson`. For `lesson`, `skill` is `null`, and `lesson.text` is the lesson's start, up to
   the limit.
+- **A skill's board teaches that skill only** (2026-11-28). A lesson's skills share its text, and each has a board of
+  its own, so:
+  - **`lesson.skills`** lists the lesson's skills in the lesson's order: the board's own (`current`) and the others,
+    each with its description (up to 300 characters), the learner's `state` in it, and `board`: the newest board the
+    teacher finished on it with this learner (`when`, and up to 4 lines of what it taught), or `null`. The teacher
+    keeps the checklist and the lesson inside the `current` skill, builds on what the other boards taught, and leaves
+    the other skills to their boards. It is `[]` for a lesson's board.
+  - **`lesson.objectives`** is `[]` for a skill's board. They are the whole lesson's, and given them, the teacher made
+    them the checklist of every board of the lesson. A lesson's board gets them.
+  - **`lesson.text`** is the same for every skill of the lesson: the platform doesn't know which part teaches which
+    skill. The teacher finds the skill's part in it.
 - **`lesson.text` of an interview-challenge lesson** (one with `## The challenge` and `## Solutions`,
   `lib/lesson-sections.ts`) isn't the lesson's start but its parts, under their headings: the problem without the
   setup, the follow-up questions, `## Solutions` with the reference solution and how the tests check it, and the

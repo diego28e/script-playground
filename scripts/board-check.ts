@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { PracticeState } from "@intellectif/lk-practice";
 import { issueLaunch, issueService, LAUNCH_MS, readLaunch, serviceSession } from "@/lib/board/token";
 import { BoardEvent } from "@/lib/board/events";
-import { stateName, summaryText } from "@/lib/board/context";
+import { lessonSkillList, stateName, summaryText } from "@/lib/board/context";
 import { fileScope } from "@/lib/preferences";
 import { assemble } from "@/lib/voice/context";
 import { requestConversation, requestOrigin, resolvePrompt } from "@/lib/practice/tutor-requests";
@@ -75,6 +75,27 @@ const earlier = summaryText(ended.summary, "en");
 check("a summary reads as one line", earlier === "Taught: what packageManager pins. Showed: explained corepack. Ready to practise.", earlier ?? "null");
 check("a summary in Spanish", summaryText(ended.summary, "es")?.startsWith("Se enseñó: what packageManager pins") === true);
 check("an empty summary is nothing", summaryText({ taught: [], learnerDid: [], struggles: [], readyToPractise: false }, "en") === null && summaryText(null, "en") === null);
+
+// The lesson's skills, for a skill's board: which one it teaches, and what the learner's boards on the others taught.
+const lessonRows = ["a", "b", "c"].map((key) => ({ key, labelEs: `es ${key}`, labelEn: `en ${key}`, descriptionEs: `qué es ${key}`, descriptionEn: `what ${key} is` }));
+const boards = [
+  { skillKey: "c", endedAt: new Date("2026-11-27T21:00:00Z"), summary: { taught: ["newest c", 7, "x".repeat(400)] } },
+  { skillKey: "c", endedAt: new Date("2026-11-26T10:00:00Z"), summary: { taught: ["older c"] } },
+  { skillKey: "b", endedAt: new Date("2026-11-27T10:00:00Z"), summary: null },
+  { skillKey: null, endedAt: new Date("2026-11-27T11:00:00Z"), summary: { taught: ["the whole lesson"] } },
+];
+const siblings = lessonSkillList(lessonRows, boards, skill({}), "b", "en");
+check(
+  "the lesson's skills come in order, with the board's own marked",
+  siblings.map((entry) => `${entry.key}:${entry.current}`).join() === "a:false,b:true,c:false" && siblings[0].label === "en a" && siblings[0].description === "what a is" && siblings[0].state === "learning" && siblings[1].state === "new",
+);
+check(
+  "a skill's finished board is its newest, with what it taught as text",
+  siblings[2].board?.when === "2026-11-27" && siblings[2].board.taught.length === 2 && siblings[2].board.taught[0] === "newest c" && siblings[2].board.taught[1].length === 300,
+  JSON.stringify(siblings[2].board),
+);
+check("a board with no summary, and the lesson's own board, are no skill's board", siblings[0].board === null && siblings[1].board === null);
+check("the lesson's skills in Spanish", lessonSkillList(lessonRows, [], null, "a", "es")[0].label === "es a" && lessonSkillList(lessonRows, [], null, "a", "es")[0].description === "qué es a");
 
 // Preferences (docs/whiteboard-teaching.md §2): a line about the board is the board's, whatever scope it came with.
 const boardLines = [
