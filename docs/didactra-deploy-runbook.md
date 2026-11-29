@@ -4,6 +4,11 @@ Moves the latest **committed** code of Didactra (`16-didactra`) to the Oracle Am
 containers `tutor-worker` and `tutor-web` behind `https://board.academiadelcodigo.com`. The full reference is
 `16-didactra/infra/ampere/README.md`; this is the short path for an update.
 
+> **Once the pipeline is set up, deploy from GitHub instead:** Actions ▸ deploy ▸ Run workflow in
+> `intellectif/didactra` (`16-didactra/infra/ampere/deploy/README.md`). This runbook stays for a commit from before
+> the pipeline, or when GitHub can't be used. Before using it then, hold the server's agent: `touch
+> ~/didactra/deploy/paused` in Window B, and `rm ~/didactra/deploy/paused` after step 5.
+
 - **Time:** about 10 minutes. The build takes 1 to 5 minutes (longer when `pnpm-lock.yaml` changed).
 - **What is sent:** the commit at `HEAD` of `16-didactra`. Uncommitted files stay on your PC.
 - **What is kept:** the keys (`~/didactra/.env`) and the lessons (the `didactra-results` volume).
@@ -56,7 +61,7 @@ Check that the line is the commit you mean to deploy. Then, in the **same Window
 
 ```bash
 SHA=$(git rev-parse --short HEAD); echo "$SHA"
-git archive --format=tar HEAD | ssh -i "$KEY" ubuntu@149.130.186.62 "mkdir -p ~/didactra/src-$SHA && tar -x -C ~/didactra/src-$SHA"
+git -c core.autocrlf=false -c core.eol=lf archive --format=tar HEAD | ssh -i "$KEY" ubuntu@149.130.186.62 "mkdir -p ~/didactra/src-$SHA && tar -x -C ~/didactra/src-$SHA"
 ```
 
 The first line prints the commit's id (7 characters). The second prints nothing when it works.
