@@ -10,13 +10,20 @@ import { preferencesOf, type Preferences } from "@/lib/preferences";
 // the skill, what earlier whiteboard sessions on it found, and their own preferences for how to teach them, word for
 // word (lib/preferences.ts).
 
-const LESSON_CHARS = 12_000;
+/**
+ * The most of a lesson's text a board gets: Didactra's own cut (LESSON_TEXT_MAX, apps/agent/src/platform/context.ts).
+ * It was 12,000 until 2026-11-28, the lesson's start for every board: a skill taught late in a long lesson had its part
+ * cut off, and 101 of the TypeScript course's 113 readings are longer than that (the median is 17,747 characters). At
+ * 75,000 every reading of the TypeScript and SRE courses goes whole (the longest is 70,335). An interview-challenge
+ * lesson keeps its own limit, below.
+ */
+const LESSON_CHARS = 75_000;
 /**
  * An interview-challenge lesson (lib/lesson-sections.ts), as the parts the board teaches from: the problem, its
  * follow-up questions, the reference solution with how the tests check it, and the model answers. The board teaches, so
  * it may know the solution; the interview mode, when it's built, will send the solution only at the debrief
  * (docs/whiteboard-interview-mode.md). The parts' budgets add up to 36,000, so nothing measured so far is cut (31,373 at
- * most, 30.01). Didactra cuts lesson.text to 12,000 on its side (apps/agent/src/platform/context.ts) until it's raised.
+ * most, 30.01).
  */
 const CHALLENGE = { order: ["brief", "followUps", "reference", "modelAnswers"] as readonly ChallengePart[], limit: 37_000 };
 const PROFILE_CHARS = 4_000;

@@ -88,7 +88,7 @@ The answer (200, JSON). Text fields are in the session's language, except code a
     "code": "01.04",
     "title": "…",
     "objectives": [],
-    "text": "the lesson's text, up to 12,000 characters (37,000 for a challenge lesson)",
+    "text": "the lesson's text, up to 75,000 characters",
     "skills": [
       { "key": "explain-package-manager-field", "label": "…", "description": "…", "state": "learning", "current": true, "board": null },
       { "key": "…", "label": "…", "description": "…", "state": "new", "current": false, "board": { "when": "2026-11-27", "taught": ["…"] } }
@@ -131,13 +131,16 @@ The answer (200, JSON). Text fields are in the session's language, except code a
   - **`lesson.objectives`** is `[]` for a skill's board. They are the whole lesson's, and given them, the teacher made
     them the checklist of every board of the lesson. A lesson's board gets them.
   - **`lesson.text`** is the same for every skill of the lesson: the platform doesn't know which part teaches which
-    skill. The teacher finds the skill's part in it.
+    skill. The teacher finds the skill's part in it. It is the lesson from its start, up to 75,000 characters, which
+    is Didactra's own cut (`LESSON_TEXT_MAX`). It was 12,000 until 2026-11-28, which cut off the part of a skill
+    taught late in a long lesson. At 75,000 every reading of the TypeScript and SRE courses goes whole (the longest
+    is 70,335 characters).
 - **`lesson.text` of an interview-challenge lesson** (one with `## The challenge` and `## Solutions`,
   `lib/lesson-sections.ts`) isn't the lesson's start but its parts, under their headings: the problem without the
   setup, the follow-up questions, `## Solutions` with the reference solution and how the tests check it, and the
   answers to the follow-up questions. Each part has its own budget, and the whole is at most 37,000 characters (31,373
-  for the largest lesson so far). Didactra reads `lesson.text` up to 12,000 characters until it raises its own cut
-  (`normalize`, `apps/agent/src/platform/context.ts`).
+  for the largest lesson so far). Didactra reads `lesson.text` up to 75,000 characters (`LESSON_TEXT_MAX`,
+  `apps/agent/src/platform/context.ts`).
 - **`state`** is the platform's reading of the learner's practice state (lk-practice) for that skill. It is one of
   `new`, `learning`, `reviewing` or `secure`.
 - **`course.code`** is the language the course's code is in: `python` or `typescript`. The tracer runs JS/TS today;
