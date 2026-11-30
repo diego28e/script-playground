@@ -1,6 +1,6 @@
 "use client";
 
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import ReactMarkdown from "react-markdown";
@@ -12,6 +12,7 @@ import { useLanguage } from "@/components/providers/language-provider";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
 import { InlineCode, formatHours } from "@/components/courses/inline-code";
 import { labNotebookUrl, lessonPath, sourceFileUrl } from "@/lib/lab";
+import { LEVELS, isLevel, type Level } from "@/lib/lesson-level";
 
 export type CourseDetail = NonNullable<Awaited<ReturnType<typeof getCourseBySlug>>["data"]>;
 type CourseLesson = CourseDetail["modules"][number]["lessons"][number];
@@ -42,6 +43,12 @@ const COPY = {
         enrolled: "¡Listo! Ya estás inscrito.",
         kinds: { NOTEBOOK: "Notebook", READING: "Lectura", PROJECT: "Proyecto", VIDEO: "Video", PRACTICE: "Práctica" },
         status: { COMPLETED: "Completada", IN_PROGRESS: "En curso" },
+        level: "Nivel",
+        allLevels: "Todos",
+        levelNames: { junior: "Junior", mid: "Mid", senior: "Senior" } as Record<Level, string>,
+        showing: (shown: number, total: number) => `${shown} de ${total} lecciones son de este nivel`,
+        difficulty: "Dificultad",
+        targetLevel: "Nivel",
     },
     en: {
         eyebrow: "Course",
@@ -68,6 +75,12 @@ const COPY = {
         enrolled: "You're enrolled.",
         kinds: { NOTEBOOK: "Notebook", READING: "Reading", PROJECT: "Project", VIDEO: "Video", PRACTICE: "Practice" },
         status: { COMPLETED: "Completed", IN_PROGRESS: "In progress" },
+        level: "Level",
+        allLevels: "All",
+        levelNames: { junior: "Junior", mid: "Mid", senior: "Senior" } as Record<Level, string>,
+        showing: (shown: number, total: number) => `${shown} of ${total} lessons are at this level`,
+        difficulty: "Difficulty",
+        targetLevel: "Level",
     },
 };
 
@@ -87,20 +100,37 @@ function lessonHref(course: CourseDetail, lesson: CourseLesson) {
     return sourceFileUrl(course.sourceRepoUrl, course.sourceRef, lesson.sourcePath);
 }
 
-export function CourseOverview({ course, signedIn }: { course: CourseDetail; signedIn: boolean }) {
+export function CourseOverview({ course, signedIn, initialLevel }: { course: CourseDetail; signedIn: boolean; initialLevel: Level | null }) {
     const { language } = useLanguage();
     const t = COPY[language];
     const router = useRouter();
     const [enrolling, startEnrolling] = useTransition();
 
     const lessons = course.modules.flatMap((courseModule) => courseModule.lessons);
+    // The level filter (docs/lesson-levels.md): only on a course whose lessons have levels, offering only the levels
+    // they have. The choice lives in the address (`?level=mid`), so a filtered page can be bookmarked and shared.
+    const courseLevels = LEVELS.filter((level) => lessons.some((lesson) => lesson.levels.includes(level)));
+    const [level, setLevel] = useState<Level | null>(initialLevel && courseLevels.includes(initialLevel) ? initialLevel : null);
+    const atLevel = (lesson: CourseLesson) => !level || lesson.levels.includes(level);
+    const chooseLevel = (next: Level | null) => {
+        setLevel(next);
+        const url = new URL(window.location.href);
+        if (next) url.searchParams.set("level", next);
+        else url.searchParams.delete("level");
+        // Next.js's router follows the History API, so this updates the address without fetching the page again.
+        window.history.replaceState(null, "", url);
+    };
+    const shownModules = course.modules
+        .map((courseModule) => ({ ...courseModule, lessons: courseModule.lessons.filter(atLevel) }))
+        .filter((courseModule) => courseModule.lessons.length > 0);
+    const shownLessons = shownModules.reduce((sum, courseModule) => sum + courseModule.lessons.length, 0);
     const completed = lessons.filter((lesson) => course.progress[lesson.id] === "COMPLETED").length;
     const totalMinutes = lessons.reduce((sum, lesson) => sum + (lesson.estimatedMinutes ?? 0), 0);
     // "Continue" opens the first unfinished lesson's page in the lesson workspace.
     const nextModule = course.modules.find((courseModule) => courseModule.lessons.some((lesson) => course.progress[lesson.id] !== "COMPLETED"));
     const next = nextModule?.lessons.find((lesson) => course.progress[lesson.id] !== "COMPLETED");
     const nextHref = nextModule && next ? lessonPath(course.slug, nextModule.slug, next.slug) : null;
-    const parts = [...new Set(course.modules.map((courseModule) => courseModule.part ?? ""))];
+    const parts = [...new Set(shownModules.map((courseModule) => courseModule.part ?? ""))];
 
     const enroll = () =>
         startEnrolling(async () => {
@@ -203,10 +233,36 @@ export function CourseOverview({ course, signedIn }: { course: CourseDetail; sig
             </section>
 
             <div className="container mx-auto flex flex-col gap-12 px-4 py-12">
+                {courseLevels.length > 0 && (
+                    <div className="-mb-4 flex flex-col gap-2">
+                        <div role="group" aria-label={t.level} className="flex flex-wrap items-center gap-2">
+                            <span className="mr-1 font-mono text-[11px] uppercase tracking-[0.16em] text-muted-foreground">{t.level}</span>
+                            {[null, ...courseLevels].map((option) => {
+                                const active = option === level;
+                                const count = option ? lessons.filter((lesson) => lesson.levels.includes(option)).length : lessons.length;
+                                return (
+                                    <button
+                                        key={option ?? "all"}
+                                        type="button"
+                                        aria-pressed={active}
+                                        onClick={() => chooseLevel(option)}
+                                        className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                                            active ? "border-foreground bg-foreground text-background" : "border-border bg-card hover:bg-accent/60"
+                                        }`}
+                                    >
+                                        {option ? t.levelNames[option] : t.allLevels}
+                                        <span className="font-mono text-[11px] opacity-70">{count}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        {level && <p className="font-mono text-[11px] text-muted-foreground">{t.showing(shownLessons, lessons.length)}</p>}
+                    </div>
+                )}
                 {parts.map((part) => (
                     <section key={part || "course"} className="flex flex-col gap-5">
                         {part && <h2 className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">{part}</h2>}
-                        {course.modules
+                        {shownModules
                             .filter((courseModule) => (courseModule.part ?? "") === part)
                             .map((courseModule) => (
                                 <article
@@ -257,6 +313,15 @@ function LessonRow({ course, moduleSlug, lesson, t }: { course: CourseDetail; mo
                     <span className="min-w-0 flex-1 text-sm leading-snug">
                         <InlineCode text={lesson.title} />
                     </span>
+                    {lesson.levels.length > 0 && (
+                        <span className="hidden shrink-0 gap-1 sm:flex">
+                            {lesson.levels.filter(isLevel).map((level) => (
+                                <span key={level} className="rounded-full border border-border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                                    {t.levelNames[level]}
+                                </span>
+                            ))}
+                        </span>
+                    )}
                     {lesson.estimatedTime && (
                         <span className="hidden shrink-0 font-mono text-[11px] text-muted-foreground md:inline">{lesson.estimatedTime}</span>
                     )}
@@ -285,6 +350,21 @@ function LessonRow({ course, moduleSlug, lesson, t }: { course: CourseDetail; mo
                                 ))}
                             </ul>
                         </div>
+                    )}
+                    {(lesson.difficulty || lesson.targetLevel) && (
+                        <p className="text-sm leading-relaxed text-muted-foreground">
+                            {lesson.difficulty && (
+                                <>
+                                    <span className="font-medium text-foreground">{t.difficulty}:</span> {lesson.difficulty}
+                                </>
+                            )}
+                            {lesson.difficulty && lesson.targetLevel && " · "}
+                            {lesson.targetLevel && (
+                                <>
+                                    <span className="font-medium text-foreground">{t.targetLevel}:</span> {lesson.targetLevel}
+                                </>
+                            )}
+                        </p>
                     )}
                     {lesson.prerequisites && (
                         <p className="text-sm leading-relaxed text-muted-foreground">

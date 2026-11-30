@@ -311,6 +311,12 @@ model Lesson {
   estimatedMinutes Int?
   prerequisites    String?
   objectives       String[]             @default([])
+  // The interview levels a lesson targets (docs/lesson-levels.md, lib/lesson-level.ts), read on import from its
+  // "**Target level:**" line: "junior", "mid", "senior"; empty for a lesson without one. `targetLevel` and
+  // `difficulty` keep the lesson's own wording ("Junior+ / Mid-Level", "Medium–Hard") for display.
+  levels           String[]             @default([])
+  targetLevel      String?
+  difficulty       String?
   // Repository-relative path of the lesson's file. A NOTEBOOK or PROJECT lesson opens it in the lab.
   sourcePath       String?
   // Markdown body of a READING lesson.

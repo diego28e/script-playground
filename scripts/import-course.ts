@@ -27,6 +27,7 @@ import { basename, join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import type { LessonKind, Prisma } from "@prisma/client";
 import { lessonFingerprint } from "@/lib/lesson-content";
+import { LEVELS, type Level, lessonLevel } from "@/lib/lesson-level";
 import { parseLessonVideo } from "@/lib/lesson-video";
 
 type ParsedLesson = {
@@ -44,7 +45,13 @@ type ParsedLesson = {
   contentHash: string | null;
   // The sidecar's JSON, checked; undefined leaves the lesson's video as it is.
   video: Prisma.InputJsonValue | undefined;
+  // Its interview levels, from a guide's "**Target level:**" line (lib/lesson-level.ts); empty and null otherwise.
+  levels: Level[];
+  targetLevel: string | null;
+  difficulty: string | null;
 };
+
+const NO_LEVEL = { levels: [] as Level[], targetLevel: null, difficulty: null };
 
 type ParsedModule = {
   slug: string;
@@ -139,6 +146,7 @@ function parseNotebook(repo: string, path: string, kind: LessonKind): ParsedLess
     body: null,
     contentHash: lessonFingerprint(title, objectives, notebookText(path)),
     video: undefined,
+    ...NO_LEVEL,
   };
 }
 
@@ -168,6 +176,7 @@ function parseGuide(repo: string, path: string): ParsedLesson {
     body,
     contentHash: lessonFingerprint(title, guideObjectives(body), body),
     video: undefined,
+    ...lessonLevel(body),
   };
 }
 
@@ -200,6 +209,7 @@ function parseVideoLesson(repo: string, path: string): ParsedLesson {
     body: null,
     contentHash: null,
     video: raw,
+    ...NO_LEVEL,
   };
 }
 
@@ -302,6 +312,13 @@ function printSummary(course: ParsedCourse) {
   const withVideo = lessons.filter((lesson) => lesson.video !== undefined).map((lesson) => lesson.slug);
   if (withVideo.length) console.log(`  with a video from the repository: ${withVideo.join(", ")}`);
   const missing = lessons.filter((lesson) => lesson.kind !== "READING" && lesson.kind !== "VIDEO" && lesson.objectives.length === 0).map((lesson) => lesson.slug);
+  const levelled = lessons.filter((lesson) => lesson.levels.length > 0);
+  if (levelled.length) {
+    const counts = LEVELS.map((level) => `${level} ${levelled.filter((lesson) => lesson.levels.includes(level)).length}`).join(", ");
+    const unmatched = lessons.filter((lesson) => lesson.targetLevel && lesson.levels.length === 0).map((lesson) => `${lesson.slug} ("${lesson.targetLevel}")`);
+    console.log(`  levels (the course page's filter): ${counts}; ${lessons.length - levelled.length} without a level`);
+    if (unmatched.length) console.log(`  a "Target level" with no junior, mid or senior in it: ${unmatched.join(", ")}`);
+  }
   const readingObjectives = lessons.filter((lesson) => lesson.kind === "READING" && lesson.objectives.length > 0).length;
   if (readingObjectives) console.log(`  guides with learning objectives: ${readingObjectives}`);
   if (missing.length) console.log(`  without objectives or requirements: ${missing.join(", ")}`);
