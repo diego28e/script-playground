@@ -41,6 +41,9 @@ skill being learned, the lesson that teaches it, the learner's profile, and how 
   - the learner's profile;
   - their last 5 practice answers on the skill;
   - what the last 3 boards on it found.
+- **The lesson panel** (`GET /api/board/sessions/<sid>/lesson`, `lib/board/lesson-page.ts`, contract §5): the lesson
+  as the learner reads it, whole, for the panel Didactra shows left of the board (folded or shown with one button, in
+  full screen too), so the requirements and code can be read while the teacher explains (2026-11-30).
 - **The events** (`POST /api/board/sessions/<sid>/events`, `lib/board/events.ts`):
   - `started` binds Didactra's session id.
   - `usage` updates the minutes and cost, every 10 minutes or so and when a Didactra job closes (a reload or a dropped

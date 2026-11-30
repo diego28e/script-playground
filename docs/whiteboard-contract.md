@@ -293,6 +293,28 @@ go full screen.
   - Back leaves full screen before it leaves the page.
 - **Outside the platform** (Didactra on its own), its button uses the Fullscreen API itself.
 
+## 5. The lesson's page (the lesson panel)
+
+`GET /api/board/sessions/<sid>/lesson`, signed like the context (2026-11-30). The lesson as the learner reads it, for
+the board's lesson panel: the whole text, not the teacher's cut, so the learner can read the requirements and the code
+while the teacher explains. An ended session's lesson is given too, for its replay.
+
+```json
+{
+  "code": "01.01",
+  "title": "Bounded Promise Pool with Ordered Results",
+  "course": "Live-Coding Interview Challenges in TypeScript",
+  "markdown": "the lesson's Markdown without its top heading, up to its solutions when they are folded",
+  "solutions": { "heading": "Solutions", "markdown": "…" },
+  "objectives": ["…"]
+}
+```
+
+- `markdown` is null for a lesson with no text (a video): the panel shows `objectives` then.
+- `solutions` is set only in a course that folds them (Admin → Courses, "Fold solutions"); the panel shows them on
+  request, as the lesson page does. Elsewhere they stay in `markdown`.
+- Didactra's server asks for it when its page does (`/api/lesson`), only for the learner the session belongs to.
+
 ## Deepgram tags
 
 When Didactra uses the platform's Deepgram project, every Deepgram call it makes carries a `tag` query parameter:

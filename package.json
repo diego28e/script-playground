@@ -15,6 +15,7 @@
     "grader:check": "tsx scripts/grader-check.ts",
     "voice:context:check": "tsx scripts/voice-context-check.ts",
     "board:check": "tsx scripts/board-check.ts",
+    "lesson-edit:check": "tsx scripts/lesson-edit-check.ts",
     "voice:context:measure": "tsx scripts/voice-context-measure.ts"
   },
   "dependencies": {

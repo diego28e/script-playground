@@ -15,6 +15,7 @@ import { readTimings, transcriptWords } from "@/lib/lesson-audio/words";
 import { lessonPlayerStops } from "@/lib/lesson-stops/read";
 import { AUDIO_MEDIA, videoMedia } from "@/lib/lesson-stops/shared";
 import { boardAllowed, boardOffer } from "@/lib/board/offer";
+import { lessonScratchbook } from "@/lib/lesson-scratchbook";
 
 export const runtime = "nodejs";
 
@@ -100,5 +101,11 @@ export default async function LessonPage({ params }: Props) {
     // The outline's width and fold, as the learner left them: rendered so from the start, with no jump.
     const outline = readOutlinePreference((await cookies()).get(OUTLINE_COOKIE)?.value);
 
-    return <LessonWorkspace data={data} signedIn={Boolean(await currentViewer())} reading={reading} videos={videos} audio={audio} board={board} outline={outline} />;
+    // The practice scratchbook beside a lesson with code in the course's language, or a challenge (lib/lesson-scratchbook.ts).
+    const scratchbook = lessonScratchbook(data.course, data.lesson.body, Boolean(viewer));
+
+    // An admin edits a lesson with a written guide with a model (docs/lesson-edits.md).
+    const editHref = viewer?.role === "ADMIN" && data.lesson.body ? `/admin/lessons/${lesson.id}` : null;
+
+    return <LessonWorkspace data={data} signedIn={Boolean(viewer)} reading={reading} videos={videos} audio={audio} board={board} outline={outline} scratchbook={scratchbook} editHref={editHref} />;
 }

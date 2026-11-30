@@ -33,6 +33,9 @@ export async function getLessonWorkspace(courseSlug: string, moduleSlug: string,
         sourceRepoUrl: true,
         sourceRef: true,
         foldSolutions: true,
+        // The practice scratchbook beside a lesson with code (lib/lesson-scratchbook.ts).
+        practiceScratchbook: true,
+        practiceLanguage: true,
         modules: {
           orderBy: { position: "asc" },
           select: {

@@ -452,6 +452,10 @@
 /* A phone: above the scratchbook's sheet; hidden behind the coach's, which is the learner's focus while it's open. */
 :root[data-practice-widget="scratchbook"] .practice-widget-button { bottom: calc(var(--scratchbook-sheet, 0px) + 1.25rem); }
 :root[data-practice-widget="coach"] .practice-widget-button { display: none; }
+/* A lesson's floating audio bar (lesson-audio.tsx) spans a phone's width at the bottom: the button goes above it. */
+@media (max-width: 40rem) {
+  :root[data-lesson-audio-bar]:not([data-practice-widget]) .practice-widget-button { bottom: 5.25rem; }
+}
 /* While the other widget is open, a button is a round icon (its name stays its label and tooltip), so it takes as little
    of the practice as it can. */
 :root[data-practice-widget] .practice-widget-button { width: 2.75rem; padding: 0; justify-content: center; }

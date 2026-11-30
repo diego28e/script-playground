@@ -26,7 +26,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import type { LessonKind, Prisma } from "@prisma/client";
-import { lessonFingerprint } from "@/lib/lesson-content";
+import { guideObjectives, guideTime, lessonFingerprint, splitHeading, upperMinutes } from "@/lib/lesson-content";
 import { LEVELS, type Level, lessonLevel } from "@/lib/lesson-level";
 import { parseLessonVideo } from "@/lib/lesson-video";
 
@@ -91,21 +91,7 @@ function git(repo: string, args: string[], { quiet = false } = {}) {
 }
 
 /** "90–120 min" → 120, "2–3 h" → 180, "4–6 hours" → 360: the upper bound, in minutes. */
-export function upperMinutes(text: string | null): number | null {
-  const match = text?.match(/(\d+(?:\.\d+)?)\s*(?:[–-]\s*(\d+(?:\.\d+)?))?\s*(minutes?|min|hours?|h)\b/i);
-  if (!match) return null;
-  const value = Number(match[2] ?? match[1]);
-  return Math.round(match[3].toLowerCase().startsWith("h") ? value * 60 : value);
-}
 
-/** Splits a lesson heading into its code and title: "01.04 · Structured output" → ["01.04", "Structured output"]. */
-function splitHeading(heading: string): [string | null, string] {
-  const cleaned = heading.replace(/\s*\((Starter notebook|guide)\)/gi, "").trim();
-  const parts = cleaned.split(" · ");
-  if (parts.length < 2) return [null, cleaned];
-  const [code, ...rest] = parts;
-  return /^\d{2}\.\d{2}$/.test(code) ? [code, rest.join(" · ")] : [null, cleaned];
-}
 
 function tableValue(markdown: string, label: string): string | null {
   const match = markdown.match(new RegExp(`${label}\\s*\\|\\s*([^|\\n]+?)\\s*\\|`, "i"));
@@ -150,19 +136,10 @@ function parseNotebook(repo: string, path: string, kind: LessonKind): ParsedLess
   };
 }
 
-/**
- * A guide's objectives: the numbered list under its "## Learning objectives" heading, up to the next heading or rule
- * (the TypeScript course's lessons have one). A guide without that heading has none, as before.
- */
-function guideObjectives(body: string): string[] {
-  const section = body.replace(/\r/g, "").match(/^##\s+Learning objectives\s*\n([\s\S]*?)(?=^#{1,6}\s|^---\s*$|^>\s|(?![\s\S]))/m)?.[1] ?? "";
-  return [...section.matchAll(/^\s*\d+\.\s+(.+)$/gm)].map((match) => match[1].trim());
-}
-
 function parseGuide(repo: string, path: string): ParsedLesson {
   const body = readFileSync(path, "utf8");
   const [code, title] = splitHeading(body.match(/^#\s+(.+)$/m)?.[1] ?? basename(path, ".md"));
-  const estimatedTime = body.match(/\*\*Time:\*\*\s*(\d+\s*[–-]\s*\d+\s*(?:minutes|min|hours|h))/i)?.[1] ?? null;
+  const { estimatedTime } = guideTime(body);
   return {
     slug: basename(path, ".md"),
     code,
@@ -331,6 +308,9 @@ async function save(course: ParsedCourse, publish: boolean, makePrivate: boolean
   const target = new URL(process.env.DATABASE_URL ?? "").host;
   console.log(`  writing to ${target}`);
   const changedLessons: string[] = [];
+  // Approved lesson edits (docs/lesson-edits.md) the repository doesn't have yet, kept; and ones its own change replaced.
+  const keptEdits: string[] = [];
+  const replacedEdits: string[] = [];
   try {
     const removed = await prisma.$transaction(
       async (tx) => {
@@ -353,12 +333,25 @@ async function save(course: ParsedCourse, publish: boolean, makePrivate: boolean
             // a guide's is worked out from its stored text; a notebook's can't be, and it starts being tracked now.
             const before = await tx.lesson.findUnique({
               where: { moduleId_slug: { moduleId: savedModule.id, slug: lesson.slug } },
-              select: { contentHash: true, title: true, objectives: true, body: true },
+              select: { id: true, contentHash: true, title: true, code: true, objectives: true, body: true, levels: true, targetLevel: true, difficulty: true, estimatedTime: true, estimatedMinutes: true },
             });
+            // An edit an admin approved (docs/lesson-edits.md) stays until the repository changes the lesson: while the
+            // file still reads as it did before the edit, the edited text is kept. Once the repository has the edit, or
+            // changes the lesson otherwise, the repository's text is the lesson again.
+            const edit = before?.body != null && lesson.body !== null
+              ? await tx.lessonEdit.findFirst({ where: { lessonId: before.id, status: "APPROVED" }, orderBy: { decidedAt: "desc" }, select: { before: true, after: true } })
+              : null;
+            const same = (a: string | null, b: string | null) => (a ?? "").replace(/\r/g, "") === (b ?? "").replace(/\r/g, "");
+            const keepEdit = Boolean(edit && before && same(before.body, edit.after) && same(lesson.body, edit.before) && !same(lesson.body, edit.after));
+            if (edit && before && same(before.body, edit.after) && !keepEdit && !same(lesson.body, edit.after)) replacedEdits.push(`${courseModule.slug}/${lesson.slug}`);
+            if (keepEdit) keptEdits.push(`${courseModule.slug}/${lesson.slug}`);
+            const text = keepEdit && before
+              ? { ...lesson, code: before.code, title: before.title, objectives: before.objectives, body: before.body, levels: before.levels, targetLevel: before.targetLevel, difficulty: before.difficulty, estimatedTime: before.estimatedTime, estimatedMinutes: before.estimatedMinutes, contentHash: before.contentHash }
+              : lesson;
             const previous = before?.contentHash ?? (before?.body != null ? lessonFingerprint(before.title, before.objectives, before.body) : null);
-            const changed = Boolean(previous && lesson.contentHash && previous !== lesson.contentHash);
+            const changed = Boolean(previous && text.contentHash && previous !== text.contentHash);
             if (changed) changedLessons.push(`${courseModule.slug}/${lesson.slug}`);
-            const data = { ...lesson, position: index + 1, missingSince: null, ...(changed ? { contentChangedAt: new Date() } : {}) };
+            const data = { ...text, position: index + 1, missingSince: null, ...(changed ? { contentChangedAt: new Date() } : {}) };
             const savedLesson = await tx.lesson.upsert({
               where: { moduleId_slug: { moduleId: savedModule.id, slug: lesson.slug } },
               create: { ...data, moduleId: savedModule.id },
@@ -387,6 +380,12 @@ async function save(course: ParsedCourse, publish: boolean, makePrivate: boolean
       },
       { timeout: 60_000 },
     );
+    if (keptEdits.length) {
+      console.log(`  kept the edits an admin approved, which the repository doesn't have yet (Edit with AI, "Download the lesson file" to add them): ${keptEdits.length}: ${keptEdits.join(", ")}`);
+    }
+    if (replacedEdits.length) {
+      console.log(`  the repository changed these lessons, so its text replaced an admin's approved edit: ${replacedEdits.length}: ${replacedEdits.join(", ")}`);
+    }
     if (changedLessons.length) {
       console.log(`  changed since the last import (their practice skills may need redrafting, Admin → Practice): ${changedLessons.length}: ${changedLessons.join(", ")}`);
     }

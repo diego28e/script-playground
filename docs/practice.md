@@ -442,6 +442,10 @@ the task, and the code runs on the grader.
   On a computer the scratchbook docks on the right (drag its edge to resize; 340 to 720 px) and the practice moves
   left, so the task stays in view; on a phone it's a sheet over the lower part of the page. Whether it's open, its width
   and each course's code are kept in the browser.
+- **On a lesson's page too** (2026-11-30, `lib/lesson-scratchbook.ts`): the same scratchbook, in the course's language,
+  beside a lesson that has a code block in that language or is an interview challenge, for a signed-in learner in a
+  course with the scratchbook on. It keeps the same code as on the practice page (per course, in the browser), and its
+  AI has no task to keep quiet about. The lesson moves left on a computer as the practice does.
 - **Running** (`actions/practice-scratch.ts`, `runScratch`): the code runs on the grader's sandbox (the same Python and
   packages as code tasks), 10 s at most, about 30 runs a minute per learner. A small runner around it shows the value
   of a last line that is an expression, like a Python prompt (`6000 // 400` → `15`), and reports an error with the

@@ -207,6 +207,15 @@ export function LessonAudio({ track, lessonId, lessonTitle, language }: { track:
 
   const minutes = Math.max(1, Math.round((duration || track.seconds || 0) / 60));
   const showMini = playing && offScreen && !miniClosed && !tutorOpen;
+  // While the floating bar shows, a widget's button in the corner (the lesson's scratchbook) moves above it (globals.css).
+  useEffect(() => {
+    const root = document.documentElement;
+    if (showMini) root.dataset.lessonAudioBar = "";
+    else delete root.dataset.lessonAudioBar;
+    return () => {
+      delete root.dataset.lessonAudioBar;
+    };
+  }, [showMini]);
   const hasTranscript = Boolean(track.transcript?.trim());
 
   const openTutor = () => {

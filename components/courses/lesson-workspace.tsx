@@ -16,6 +16,7 @@ import {
     NotebookPen,
     PlayCircle,
     Repeat,
+    Sparkles,
 } from "lucide-react";
 import type { LessonKind } from "@prisma/client";
 import type { getLessonWorkspace, LessonStatus } from "@/actions/lessons";
@@ -33,6 +34,8 @@ import { LessonPythonSection } from "@/components/compass/lesson-python";
 import { LessonVideos, type PlayableVideo } from "@/components/courses/lesson-videos";
 import { LessonAudio, type LessonAudioTrack } from "@/components/courses/lesson-audio";
 import { LessonBoard } from "@/components/courses/lesson-board";
+import { Scratchbook } from "@/components/practice/scratchbook";
+import type { PracticeLanguage } from "@/lib/practice/language";
 import type { BoardOffer } from "@/lib/board/offer";
 import { labNotebookUrl, lessonPath, sourceFileUrl } from "@/lib/lab";
 import { cn } from "@/lib/utils";
@@ -61,6 +64,7 @@ const COPY = {
         tabLesson: "Lección",
         tabNotebook: "Notebook",
         viewSource: "Ver en GitHub",
+        editWithAi: "Editar con IA",
         markComplete: "Marcar como completada",
         completed: "Completada",
         saving: "Guardando…",
@@ -97,6 +101,7 @@ const COPY = {
         tabLesson: "Lesson",
         tabNotebook: "Notebook",
         viewSource: "View on GitHub",
+        editWithAi: "Edit with AI",
         markComplete: "Mark as complete",
         completed: "Completed",
         saving: "Saving…",
@@ -137,6 +142,10 @@ type Props = {
     board: BoardOffer | null;
     /** The outline's saved width and whether it's folded (lesson-outline.tsx), read from a cookie by the page. */
     outline: OutlinePreference;
+    /** The practice scratchbook's language beside this lesson, or null (lib/lesson-scratchbook.ts). */
+    scratchbook?: PracticeLanguage | null;
+    /** For an admin, where this lesson is edited with a model (docs/lesson-edits.md); null for everyone else. */
+    editHref?: string | null;
 };
 
 /** Lesson Markdown in a line (objectives, prerequisites): code spans styled, links to a new tab. */
@@ -150,7 +159,7 @@ const INLINE_MARKDOWN = {
 };
 const CODE_SPANS = "[&_code]:rounded-md [&_code]:bg-muted [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.85em]";
 
-export function LessonWorkspace({ data, signedIn, reading, videos, audio, board, outline }: Props) {
+export function LessonWorkspace({ data, signedIn, reading, videos, audio, board, outline, scratchbook = null, editHref = null }: Props) {
     const { language } = useLanguage();
     const t = COPY[language];
     const router = useRouter();
@@ -251,8 +260,9 @@ export function LessonWorkspace({ data, signedIn, reading, videos, audio, board,
     const outlineProps = { data, progress, currentHref: here, t };
     return (
         // The page's full width: the outline on its left edge, the lesson in the rest at a readable width (the notebook
-        // takes all of it).
-        <div className="flex w-full flex-1">
+        // takes all of it). An open scratchbook docks on the right on a computer and the lesson moves left, as on the
+        // practice page; on a phone it's a sheet over the lower part, and the lesson can scroll above it.
+        <div className="flex w-full flex-1 transition-[padding] duration-300 max-lg:pb-[var(--scratchbook-sheet,0px)] lg:pr-[var(--scratchbook-width,0px)]">
             <LessonSidebar
                 {...outlineProps}
                 initial={outline}
@@ -336,6 +346,15 @@ export function LessonWorkspace({ data, signedIn, reading, videos, audio, board,
                                 {t.viewSource}
                                 <ExternalLink className="size-3.5" aria-hidden="true" />
                             </a>
+                        )}
+                        {editHref && (
+                            <Link
+                                href={editHref}
+                                className="inline-flex h-12 items-center gap-1.5 rounded-full px-4 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                                <Sparkles className="size-3.5" aria-hidden="true" />
+                                {t.editWithAi}
+                            </Link>
                         )}
                     </div>
                     {inLab && <p className="mt-3 max-w-2xl text-xs leading-relaxed text-muted-foreground">{notebookTab ? t.labHintTabs : t.labHint}</p>}
@@ -454,6 +473,7 @@ export function LessonWorkspace({ data, signedIn, reading, videos, audio, board,
             </article>
             </div>
             </div>
+            {scratchbook && <Scratchbook courseSlug={course.slug} taskId={null} language={language} codeLanguage={scratchbook} />}
         </div>
     );
 }
