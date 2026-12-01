@@ -435,8 +435,8 @@ proven again and replaces the task, which is retired; answers already given keep
 
 Built 2026-11-10. Python beside every task, so learners calculate, try a line or prove an idea in Python instead of a
 calculator or an IDE: the habit the course is about. Decided with the admin: it is open on **every** task, "what does it
-print?" ones included (honesty is the learner's; a tips icon says how to use it well), its AI is free and never answers
-the task, and the code runs on the grader.
+print?" ones included (honesty is the learner's; a tips icon says how to use it well), its AI is free and teaches the
+task too (since 2026-12-01, below), and the code runs on the grader.
 
 - **Where** (`components/practice/scratchbook.tsx`): a "Python" button (or "TypeScript", "Languages") floats at the bottom right of the practice page.
   On a computer the scratchbook docks on the right (drag its edge to resize; 340 to 720 px) and the practice moves
@@ -454,9 +454,15 @@ the task, and the code runs on the grader.
   join the same timeline.
 - **The AI** (`askScratch`): "Explain my code", "Why did it fail?" (after an error) or the learner's own question. It
   sees their code, the last run's output and what they see of the task (prompt, options, a code task's starter: never
-  the key), and is told never to solve the task, give its answer or confirm a guess, pointing to the Hint button
-  instead. It doesn't count as a hint. Models: the Flash-Lite models first (about 2 s), then DeepSeek, then the bigger
+  the key). It doesn't count as a hint. Models: the Flash-Lite models first (about 2 s), then DeepSeek, then the bigger
   free ones.
+- **It teaches freely** (the admin, 2026-12-01): it was told never to solve the task, confirm a guess or say whether
+  code met it, and answered plain questions with refusals ("I cannot comment on whether your code meets the challenge
+  requirements"). It is now a teacher beside the task, with nothing off limits: what the wording means, whether the
+  code meets it (yes or no first, then each part and the edge cases), the right option and why, a full solution when
+  asked, and an optimized version with its Big-O compared to theirs. It gives the reasoning, not only the answer, and
+  when the learner hasn't asked for a solution it points to the gap first and offers the full version. Answers run to
+  about 200 words, longer for a solution or a review (2,400 tokens at most).
 
 ## Practice from the tutor
 

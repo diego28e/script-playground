@@ -12,11 +12,12 @@ import type { TaskContent } from "@/lib/practice/tasks";
 import { DETECTOR_SOURCE } from "@/lib/compass/detector-source";
 import { conceptOfError, recordSignal } from "@/lib/compass/signals";
 import { REQUEST_BUDGET_MS } from "@/lib/request-budget";
+import { scratchSystem } from "@/lib/practice/scratch-prompt";
 
 // The practice scratchbook (docs/practice.md, "Scratchbook"): Python a learner writes beside any task, to calculate,
 // try a line or prove an idea, run on the grader's sandbox (the same Python as code tasks), and an AI that explains
 // their code and its errors. Free to use on every task, "what does it print?" ones included: honesty is the
-// learner's. The AI never gets a task's key and is told never to answer the task.
+// learner's. The AI teaches freely, the task included (2026-12-01); it never gets a task's key.
 
 type Result<T = object> = ({ success: true } & T) | { success: false; error: string };
 
@@ -167,24 +168,7 @@ const AskSchema = z.object({
   codeLanguage: z.enum(["python", "typescript"]).default("python"),
 });
 
-const SYSTEM_TYPESCRIPT = (language: "es" | "en") => `You help a learner with the TypeScript in their scratchbook: a place beside a practice task where they try lines, check types and test ideas. Their code is checked by tsc 7 in strict mode and run by Node.js 26, with Node's built-in modules only. They are learning TypeScript for the backend and may be shaky on JavaScript.
-
-- Explain their code, what tsc reported and what Node printed or threw, plainly: what each part does, what the compiler's message means in plain words (name its TS code, like TS2322), why it happened, and how to fix the code they wrote. Keep the two jobs apart: tsc checks the types, Node runs the code, and code with type errors can still run. Short paragraphs or a few bullets; code in Markdown code blocks.
-- You may see the practice task they are on. NEVER solve it, never state its answer or which option is right, never write the code that answers it, and never confirm or deny a guess about it. If they ask for the answer, say kindly that the scratchbook helps with their own code, and that the task's Hint button is there for a nudge.
-- Explaining what their own code prints, or why it fails to compile or run, is fine even when it is close to the task: explain the TypeScript, don't conclude the task.
-- Stay with plain TypeScript and Node: no npm packages, and no syntax Node can't strip (enum, namespace, parameter properties).
-- Never say "simply", "just" or "obviously": what is easy for you may not be for them.
-- Answer in ${language === "es" ? "Spanish (Latin American, keep technical terms in English)" : "English"}. Be warm and brief: at most about 150 words unless they ask for more.`;
-
-const SYSTEM = (language: "es" | "en") => `You help a learner with the Python in their scratchbook: a place beside a practice task where they calculate, try lines and test ideas. They are learning LangChain and may be shaky on Python.
-
-- Explain their code, its output and its errors plainly: what each part does, why an error happened, and how to fix the code they wrote. Short paragraphs or a few bullets; code in Markdown code blocks.
-- You may see the practice task they are on. NEVER solve it, never state its answer or which option is right, never write the code that answers it, and never confirm or deny a guess about it. If they ask for the answer, say kindly that the scratchbook helps with their own code, and that the task's Hint button is there for a nudge.
-- Explaining what their own code prints, or why it fails, is fine even when it is close to the task: explain the Python, don't conclude the task.
-- Never say "simply", "just" or "obviously": what is easy for you may not be for them.
-- Answer in ${language === "es" ? "Spanish (Latin American, keep technical terms in English)" : "English"}. Be warm and brief: at most about 150 words unless they ask for more.`;
-
-/** The scratchbook's AI: explains the learner's code, output and errors, without ever answering the task. */
+/** The scratchbook's AI: a teacher beside the task, for the learner's code, output, errors and the task itself. */
 export async function askScratch(input: z.input<typeof AskSchema>): Promise<Result<{ text: string }>> {
   const user = await signedIn();
   if (!user) return { success: false, error: "Sign in to ask the AI." };
@@ -214,7 +198,7 @@ export async function askScratch(input: z.input<typeof AskSchema>): Promise<Resu
   }
 
   const message = [
-    task ? `# The practice task they are on (do not answer it)\n${task}` : "",
+    task ? `# The practice task they are on\n${task}` : "",
     `# Their scratchbook code\n\`\`\`${LANGUAGE[codeLanguage].fence}\n${code || "(empty)"}\n\`\`\``,
     output ? `# What the last run showed\n\`\`\`\n${output}\n\`\`\`` : "",
     `# Their question\n${question || (language === "es" ? "Explícame mi código y lo que mostró." : "Explain my code and what it showed.")}`,
@@ -228,7 +212,8 @@ export async function askScratch(input: z.input<typeof AskSchema>): Promise<Resu
     models: SCRATCH_CHAIN,
     deadline: Date.now() + REQUEST_BUDGET_MS,
     contents: [{ role: "user", parts: [{ text: message }] }],
-    config: { systemInstruction: codeLanguage === "typescript" ? SYSTEM_TYPESCRIPT(language) : SYSTEM(language), temperature: 0.3, maxOutputTokens: 1200 },
+    // Room for a full solution or an optimized version with its explanation.
+    config: { systemInstruction: scratchSystem(codeLanguage, language), temperature: 0.3, maxOutputTokens: 2400 },
   });
   if (!result.ok) {
     return { success: false, error: result.reason === "quota" ? "The AI has reached its limit for now. Try again later." : "The AI isn't answering right now. Try again in a moment." };
