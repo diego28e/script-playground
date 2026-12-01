@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import ReactMarkdown from "react-markdown";
-import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, CircleDashed, ExternalLink, FolderKanban, Lock, NotebookPen, PlayCircle, Repeat } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, CircleDashed, Compass, ExternalLink, FolderKanban, Lock, NotebookPen, PlayCircle, Repeat } from "lucide-react";
 import { toast } from "sonner";
 import type { LessonKind } from "@prisma/client";
 import { enrollInCourse, type getCourseBySlug } from "@/actions/courses";
@@ -13,6 +13,7 @@ import { ShimmerButton } from "@/components/ui/shimmer-button";
 import { InlineCode, formatHours } from "@/components/courses/inline-code";
 import { labNotebookUrl, lessonPath, sourceFileUrl } from "@/lib/lab";
 import { LEVELS, isLevel, type Level } from "@/lib/lesson-level";
+import { courseGuide } from "@/lib/compass/languages";
 
 export type CourseDetail = NonNullable<Awaited<ReturnType<typeof getCourseBySlug>>["data"]>;
 type CourseLesson = CourseDetail["modules"][number]["lessons"][number];
@@ -32,6 +33,7 @@ const COPY = {
         allDone: "Repasar el curso",
         practice: "Practicar hoy",
         repository: "Ver en GitHub",
+        guide: (name: string) => `Guía de ${name}`,
         progress: (done: number, total: number) => `${done} de ${total} lecciones completadas`,
         module: "Módulo",
         objectives: "Al terminar podrás",
@@ -64,6 +66,7 @@ const COPY = {
         allDone: "Review the course",
         practice: "Practise today",
         repository: "View on GitHub",
+        guide: (name: string) => `${name} guide`,
         progress: (done: number, total: number) => `${done} of ${total} lessons completed`,
         module: "Module",
         objectives: "By the end you can",
@@ -107,6 +110,7 @@ export function CourseOverview({ course, signedIn, initialLevel }: { course: Cou
     const [enrolling, startEnrolling] = useTransition();
 
     const lessons = course.modules.flatMap((courseModule) => courseModule.lessons);
+    const guide = courseGuide(course);
     // The level filter (docs/lesson-levels.md): only on a course whose lessons have levels, offering only the levels
     // they have. The choice lives in the address (`?level=mid`), so a filtered page can be bookmarked and shared.
     const courseLevels = LEVELS.filter((level) => lessons.some((lesson) => lesson.levels.includes(level)));
@@ -220,6 +224,13 @@ export function CourseOverview({ course, signedIn, initialLevel }: { course: Cou
                             <ShimmerButton href={`/practice/${course.slug}`} tone="glass" size="lg" onHover>
                                 <Repeat className="size-4" strokeWidth={2.25} aria-hidden="true" />
                                 {t.practice}
+                            </ShimmerButton>
+                        )}
+                        {guide && (
+                            // The course's syntax guide (docs/compass.md, "The guide"), with its AI.
+                            <ShimmerButton href={guide.href} tone="glass" size="lg" onHover>
+                                <Compass className="size-4" strokeWidth={2.25} aria-hidden="true" />
+                                {t.guide(guide.name)}
                             </ShimmerButton>
                         )}
                         {course.sourceRepoUrl && (

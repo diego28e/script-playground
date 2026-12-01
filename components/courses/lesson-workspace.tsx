@@ -11,6 +11,7 @@ import {
     BookOpen,
     Check,
     CircleDashed,
+    Compass,
     ExternalLink,
     FolderKanban,
     NotebookPen,
@@ -36,6 +37,7 @@ import { LessonAudio, type LessonAudioTrack } from "@/components/courses/lesson-
 import { LessonBoard } from "@/components/courses/lesson-board";
 import { Scratchbook } from "@/components/practice/scratchbook";
 import type { PracticeLanguage } from "@/lib/practice/language";
+import { courseGuide } from "@/lib/compass/languages";
 import type { BoardOffer } from "@/lib/board/offer";
 import { labNotebookUrl, lessonPath, sourceFileUrl } from "@/lib/lab";
 import { cn } from "@/lib/utils";
@@ -65,6 +67,8 @@ const COPY = {
         tabNotebook: "Notebook",
         viewSource: "Ver en GitHub",
         editWithAi: "Editar con IA",
+        guide: (name: string) => `Guía de ${name}`,
+        guideHint: "La sintaxis del curso explicada, con ejemplos que puedes ejecutar y una IA a la que preguntar. Se abre en otra pestaña.",
         markComplete: "Marcar como completada",
         completed: "Completada",
         saving: "Guardando…",
@@ -102,6 +106,8 @@ const COPY = {
         tabNotebook: "Notebook",
         viewSource: "View on GitHub",
         editWithAi: "Edit with AI",
+        guide: (name: string) => `${name} guide`,
+        guideHint: "The course's syntax explained, with examples you can run and an AI to ask. Opens in a new tab.",
         markComplete: "Mark as complete",
         completed: "Completed",
         saving: "Saving…",
@@ -164,6 +170,8 @@ export function LessonWorkspace({ data, signedIn, reading, videos, audio, board,
     const t = COPY[language];
     const router = useRouter();
     const { course, lesson, previous, next } = data;
+    // The course's syntax guide, to look something up mid-lesson (lib/compass/languages.ts).
+    const guide = courseGuide(course);
     const tracking = signedIn && data.enrolled;
 
     // The server's progress, plus what this page changed since (keyed by lesson, so it stays right across
@@ -346,6 +354,19 @@ export function LessonWorkspace({ data, signedIn, reading, videos, audio, board,
                                 {t.viewSource}
                                 <ExternalLink className="size-3.5" aria-hidden="true" />
                             </a>
+                        )}
+                        {guide && (
+                            <Tip content={t.guideHint}>
+                                <a
+                                    href={guide.href}
+                                    target="_blank"
+                                    rel="noopener"
+                                    className="inline-flex h-12 items-center gap-1.5 rounded-full px-4 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                    <Compass className="size-3.5" aria-hidden="true" />
+                                    {t.guide(guide.name)}
+                                </a>
+                            </Tip>
                         )}
                         {editHref && (
                             <Link

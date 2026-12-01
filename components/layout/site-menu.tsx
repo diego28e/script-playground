@@ -33,6 +33,7 @@ const COPY = {
         courses: "Courses",
         allCourses: "All courses",
         python: "Python guide",
+        typescript: "TypeScript guide",
         challenges: "Challenges",
         practice: "Practice",
         due: (n: number) => `${n} due today`,
@@ -57,6 +58,7 @@ const COPY = {
         courses: "Cursos",
         allCourses: "Todos los cursos",
         python: "Guía de Python",
+        typescript: "Guía de TypeScript",
         challenges: "Retos",
         practice: "Práctica",
         due: (n: number) => `${n} para hoy`,
@@ -237,6 +239,7 @@ export function SiteMenu({ language, pathname, signedIn, user, due }: { language
                                 <p className={GROUP}>{t.learn}</p>
                                 <Row href="/courses" icon={<LibraryBig className={ICON} aria-hidden="true" />} label={t.courses} active={at("/courses")} />
                                 <Row href="/python" icon={<Compass className={ICON} aria-hidden="true" />} label={t.python} active={at("/python")} />
+                                <Row href="/typescript" icon={<Compass className={ICON} aria-hidden="true" />} label={t.typescript} active={at("/typescript")} />
                                 {signedIn && (
                                     <>
                                         <Row

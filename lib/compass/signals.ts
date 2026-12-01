@@ -15,6 +15,8 @@ export async function recordSignal(signal: {
   empty?: boolean;
   surface: "guide" | "scratchbook" | "practice" | "lesson";
   courseId?: string | null;
+  /** The Compass the signal is about; Python unless said. */
+  language?: CompassLanguage;
 }): Promise<void> {
   try {
     await prisma.compassSignal.create({
@@ -26,6 +28,7 @@ export async function recordSignal(signal: {
         empty: signal.empty ?? false,
         surface: signal.surface,
         courseId: signal.courseId ?? null,
+        language: signal.language ?? "python",
       },
     });
   } catch (error) {

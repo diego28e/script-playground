@@ -8,15 +8,30 @@ import { Tip } from "@/components/ui/tip";
 import { cn } from "@/lib/utils";
 
 // A card's example the learner can change and run (docs/compass.md, "The guide"): the code as the card shows it,
-// editable, run in the scratchbook's sandbox (the grader: the course's Python 3.12). Until it runs, it shows what the
-// card proved it prints; after, what it really printed, the last line's value, or the error and its line.
+// editable, run in the scratchbook's sandbox (the grader: the course's Python 3.12, or tsc and Node for TypeScript).
+// Until it runs, it shows what the card proved it prints; after, what it really printed, the last line's value, or the
+// error and its line. The guide's AI answers use it too, with no proven output: "Run it to see what it prints".
 
 const COPY = {
-  es: { run: "Ejecutar", reset: "Volver al ejemplo", prints: "Imprime", printed: "Imprimió", value: "Valor", nothing: "(nada)", signIn: "Entra para ejecutarlo", edited: "Editado: pruébalo", line: (line: number) => `línea ${line}` },
-  en: { run: "Run", reset: "Back to the example", prints: "Prints", printed: "Printed", value: "Value", nothing: "(nothing)", signIn: "Sign in to run it", edited: "Edited: try it", line: (line: number) => `line ${line}` },
+  es: { run: "Ejecutar", reset: "Volver al ejemplo", prints: "Imprime", printed: "Imprimió", value: "Valor", nothing: "(nada)", signIn: "Entra para ejecutarlo", edited: "Editado: pruébalo", tryIt: "Ejecútalo para ver lo que imprime", tsc: "tsc", line: (line: number) => `línea ${line}` },
+  en: { run: "Run", reset: "Back to the example", prints: "Prints", printed: "Printed", value: "Value", nothing: "(nothing)", signIn: "Sign in to run it", edited: "Edited: try it", tryIt: "Run it to see what it prints", tsc: "tsc", line: (line: number) => `line ${line}` },
 };
 
-export function ExampleRunner({ code, output, language, signedIn }: { code: string; output: string; language: "es" | "en"; signedIn: boolean }) {
+export function ExampleRunner({
+  code,
+  output,
+  language,
+  signedIn,
+  runs = "python",
+}: {
+  code: string;
+  /** What the card proved it prints; undefined for code no one ran yet (an AI answer's). */
+  output?: string;
+  language: "es" | "en";
+  signedIn: boolean;
+  /** The sandbox it runs in: the Python guide's, or the TypeScript guide's (tsc, then Node). */
+  runs?: "python" | "typescript";
+}) {
   const t = COPY[language];
   const [source, setSource] = useState(code);
   const [run, setRun] = useState<ScratchRun | null>(null);
@@ -30,7 +45,7 @@ export function ExampleRunner({ code, output, language, signedIn }: { code: stri
     if (!signedIn || running || !source.trim()) return;
     setRunning(true);
     setError(null);
-    const result = await runScratch(source, "guide").catch(() => null);
+    const result = await runScratch(source, "guide", runs).catch(() => null);
     setRunning(false);
     if (!result?.success) return setError(result?.error ?? (language === "es" ? "No se pudo ejecutar. Inténtalo de nuevo." : "It couldn't run. Try again."));
     setRun(result.run);
@@ -54,13 +69,14 @@ export function ExampleRunner({ code, output, language, signedIn }: { code: stri
               event.preventDefault();
               void execute();
             } else if (event.key === "Tab" && !event.shiftKey) {
-              // Four spaces, as Python is written; Shift+Tab still leaves the field.
+              // Four spaces, as Python is written, two for TypeScript; Shift+Tab still leaves the field.
               event.preventDefault();
+              const indent = runs === "typescript" ? "  " : "    ";
               const target = event.currentTarget;
               const { selectionStart, selectionEnd } = target;
-              const next = `${source.slice(0, selectionStart)}    ${source.slice(selectionEnd)}`;
+              const next = `${source.slice(0, selectionStart)}${indent}${source.slice(selectionEnd)}`;
               setSource(next);
-              requestAnimationFrame(() => target.setSelectionRange(selectionStart + 4, selectionStart + 4));
+              requestAnimationFrame(() => target.setSelectionRange(selectionStart + indent.length, selectionStart + indent.length));
             }
           }}
           className="block w-full resize-none bg-transparent p-3.5 pr-28 font-mono text-[13px] leading-relaxed text-code-foreground focus-visible:outline-none"
@@ -115,6 +131,16 @@ export function ExampleRunner({ code, output, language, signedIn }: { code: stri
                 {run.value}
               </p>
             )}
+            {/* TypeScript: what tsc said. The code ran all the same, as Node runs code tsc refuses. */}
+            {run.diagnostics?.map((diagnostic, index) => (
+              <p key={index} className="rounded-md bg-amber-500/10 px-2 py-1 text-amber-200">
+                <span className="font-semibold">
+                  {t.tsc} {diagnostic.code}
+                </span>
+                : {diagnostic.message}
+                {diagnostic.line ? <span className="text-amber-200/70"> · {t.line(diagnostic.line)}</span> : null}
+              </p>
+            ))}
             {run.error && (
               <p className="rounded-md bg-red-500/10 px-2 py-1 text-red-300">
                 <span className="font-semibold">{run.error.type}</span>: {run.error.message}
@@ -124,8 +150,8 @@ export function ExampleRunner({ code, output, language, signedIn }: { code: stri
           </>
         ) : (
           <div className="flex gap-2">
-            <span className={cn("mt-0.5 shrink-0 text-[10px] uppercase tracking-[0.14em]", edited ? "text-signal" : "text-code-muted")}>{edited ? t.edited : t.prints}</span>
-            {!edited && <span className="whitespace-pre-wrap text-signal">{output || t.nothing}</span>}
+            <span className={cn("mt-0.5 shrink-0 text-[10px] uppercase tracking-[0.14em]", edited ? "text-signal" : "text-code-muted")}>{edited ? t.edited : output === undefined ? t.tryIt : t.prints}</span>
+            {!edited && output !== undefined && <span className="whitespace-pre-wrap text-signal">{output || t.nothing}</span>}
           </div>
         )}
       </div>

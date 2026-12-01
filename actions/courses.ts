@@ -77,6 +77,9 @@ export async function getCourseBySlug(slug: string) {
         visibility: true,
         sourceRepoUrl: true,
         sourceRef: true,
+        // Which syntax guide its pages link to (lib/compass/languages.ts, courseGuide).
+        practiceScratchbook: true,
+        practiceLanguage: true,
         modules: {
           orderBy: { position: "asc" },
           select: {

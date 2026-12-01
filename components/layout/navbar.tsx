@@ -55,13 +55,21 @@ export function Navbar() {
                         >
                             {t.courses}
                         </Link>
-                        {/* The Python guide (docs/compass.md) is open to everyone; running its examples needs an account. */}
+                        {/* The syntax guides (docs/compass.md) are open to everyone; running examples and asking the AI need an account. */}
                         <Link
                             href="/python"
                             aria-current={pathname.startsWith("/python") ? "page" : undefined}
                             className={cn(NAV_LINK, pathname.startsWith("/python") && "text-foreground")}
                         >
                             Python
+                        </Link>
+                        {/* The TypeScript guide (the JavaScript Compass), for the TypeScript course: open to everyone too. */}
+                        <Link
+                            href="/typescript"
+                            aria-current={pathname.startsWith("/typescript") ? "page" : undefined}
+                            className={cn(NAV_LINK, pathname.startsWith("/typescript") && "text-foreground")}
+                        >
+                            TypeScript
                         </Link>
                         {signedIn && (
                             <>

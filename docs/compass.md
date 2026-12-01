@@ -195,6 +195,36 @@ the TypeScript sandbox and one was published; Admin → Python and its cards wer
 Milestone 2: the public guide at `/javascript` with lesson references only for the course's people, the code lens in
 the TypeScript scratchbook, and "JavaScript in this lesson" on the course's lesson pages.
 
+## The TypeScript guide and the guides' AI (2026-12-01)
+
+Asked by the admin: the course's syntax must be easy to find while taking a course, and a learner must be able to ask
+an AI about any of it and get simple examples. The JavaScript Compass had cards and an admin side but no learners'
+guide, and neither guide had an AI.
+
+- **The TypeScript guide** (`/typescript`, `/typescript/<key>`): milestone 2's guide, named after the course's
+  language (it covers JavaScript and TypeScript's types). Both guides share their pages now
+  (`components/compass/guide-routes.tsx`, `lib/compass/guide.ts`, `COMPASS[language].guide` in `languages.ts`).
+- **Every construct the course uses**, not only the published cards: the cards first, then the rest of the course
+  inventory by topic (`guideIndex`), all searchable. A construct with no card has a page all the same, where the AI is
+  its explanation, so a learner finds any syntax they meet, today. A related construct links to its page either way.
+- **The guides' AI** (`askSyntax` in `actions/compass-guide.ts`, `components/compass/syntax-ask.tsx`): on a construct's
+  page, quick asks (explain it, a simple example, another one a bit harder, when to use it, common mistakes) and a free
+  question; on a guide's home, any question about the language. It gets the page's card when there is one, and the
+  conversation so far. Its code blocks in the course's language are runnable right there (`ExampleRunner`, now also on
+  the TypeScript sandbox, with tsc's diagnostics shown), so a claim like "tsc refuses this with TS2345" is checked by
+  running it. Signed-in learners only; Flash-Lite first, as the scratchbook's AI. Each question is an `ASK` signal.
+- **Ways in:** "TypeScript" beside "Python" in the site's bar and menu; on the page of a course with code (its
+  scratchbook on), a "TypeScript guide" or "Python guide" button (`courseGuide`); on its lessons, the same link in the
+  header, opening in a new tab so the lesson stays where it was.
+- **Lesson references stay private:** "Used in 12 lessons, from 04.05" shows on the TypeScript guide only to people who
+  can see a TypeScript course (`showsUsage`), as decided on 2026-11-22.
+- **Signals carry their language** now (`recordSignal`'s `language`): before, every signal was filed as Python.
+
+Checked locally (the local database, Gemini's free tier): `/typescript` lists the 278 constructs by topic; `keyof`'s
+page asked for "a simple example" answered with two TypeScript examples, both run on the page: one printed `Lucia`,
+the other showed tsc's real TS7053 (the AI had guessed TS2345: hence the prompt now names a code only when sure). The
+course page and a lesson show the guide's link; `/python` shows its 6 cards, the rest by topic, and the AI.
+
 ## Next
 
 1. **Publish the first 20 to 30 cards**, the most used first, then follow "Most needed".
