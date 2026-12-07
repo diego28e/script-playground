@@ -1,14 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { ArrowRight, CalendarClock, Check, ChevronDown, Circle, PenLine, Undo2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowRight, CalendarClock, Check, ChevronDown, Circle, Loader2, PenLine, Undo2 } from "lucide-react";
+import { getBoardOffer } from "@/actions/board";
+import { clearEnded, readEnded } from "@/lib/board/ended-note";
 import type { BoardDone, BoardOffer } from "@/lib/board/offer";
 import { cn } from "@/lib/utils";
 
 // "Learn on the whiteboard" on the lesson page (docs/whiteboard.md): the lesson's skills, each with the learner's state
 // in practice, its board (continued when one is open), and the newest board the teacher finished on it, with what that
-// board found. Or the whole lesson while its skills aren't approved yet.
+// board found. Or the whole lesson while its skills aren't approved yet. A board the learner just ended sends its
+// summary about half a minute later: meanwhile the skill says so, and the panel asks again until it's there.
 
 const COPY = {
   es: {
@@ -34,6 +37,7 @@ const COPY = {
     notPlaced: "no encajó en este curso",
     practise: "Ir a practicar",
     replay: "Ver la pizarra",
+    finishing: "Cerrando en la pizarra: escribe lo que hiciste…",
     states: { new: "Nueva", learning: "Aprendiendo", reviewing: "Repasando", secure: "Dominada" },
   },
   en: {
@@ -59,6 +63,7 @@ const COPY = {
     notPlaced: "didn't fit this course",
     practise: "Go to practice",
     replay: "See the board",
+    finishing: "Wrapping up on the board: writing what you did…",
     states: { new: "New", learning: "Learning", reviewing: "Reviewing", secure: "Secure" },
   },
 };
@@ -177,9 +182,79 @@ function Found({ done, language, id, boardHref, practiceHref }: { done: BoardDon
   );
 }
 
-export function LessonBoard({ offer, lessonHref, practiceHref, language }: { offer: BoardOffer; lessonHref: string; practiceHref: string; language: "es" | "en" }) {
+/** How often the panel asks again while a summary is on its way. */
+const POLL_MS = 4000;
+
+/** Whether the board ended at `since` (or later) for this skill (or the lesson) has its summary here. */
+const arrived = (offer: BoardOffer, skillKey: string | null, since: number) => {
+  const done = skillKey === null ? offer.lessonDone : offer.skills.find((skill) => skill.key === skillKey)?.done;
+  // Ended within a minute before the note: the clocks of the browser and the server may differ a little.
+  return Boolean(done && new Date(done.at).getTime() >= since - 60_000);
+};
+
+export function LessonBoard({
+  offer: initial,
+  lessonId,
+  lessonHref,
+  practiceHref,
+  language,
+}: {
+  offer: BoardOffer;
+  lessonId: string;
+  lessonHref: string;
+  practiceHref: string;
+  language: "es" | "en";
+}) {
   const t = COPY[language];
   const [shown, setShown] = useState<string | null>(null);
+  // The panel asked again, and on which render from the server: a newer render (another lesson, a refresh) is the truth.
+  const [polled, setPolled] = useState<{ from: BoardOffer; offer: BoardOffer } | null>(null);
+  const offer = polled && polled.from === initial ? polled.offer : initial;
+  const setOffer = (fresh: BoardOffer) => setPolled({ from: initial, offer: fresh });
+  // The skill whose board the learner just ended (undefined: none; null: the whole lesson's board).
+  const [finishing, setFinishing] = useState<string | null | undefined>(undefined);
+
+  // Just back from ending a board: ask again until its summary is here, for at most a few minutes.
+  useEffect(() => {
+    const note = readEnded(lessonId);
+    if (!note) return;
+    if (arrived(initial, note.skillKey, note.at)) return clearEnded();
+    let stopped = false;
+    const tick = async () => {
+      if (stopped) return;
+      const fresh = await getBoardOffer(lessonId).catch(() => null);
+      if (stopped) return;
+      if (fresh) setOffer(fresh);
+      if ((fresh && arrived(fresh, note.skillKey, note.at)) || !readEnded(lessonId)) {
+        clearEnded();
+        setFinishing(undefined);
+        return;
+      }
+      timer = setTimeout(() => void tick(), POLL_MS);
+    };
+    let timer = setTimeout(() => {
+      setFinishing(note.skillKey);
+      timer = setTimeout(() => void tick(), POLL_MS);
+    }, 0);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+    // Once per lesson: `initial` changing is handled by the effect above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lessonId]);
+
+  // Back on the tab after a while (a board may have ended elsewhere): the panel as it is now, when a board is open.
+  useEffect(() => {
+    const anyOpen = offer.lessonOpen || offer.skills.some((skill) => skill.open);
+    if (!anyOpen) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void getBoardOffer(lessonId).then((fresh) => fresh && setPolled({ from: initial, offer: fresh })).catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [lessonId, offer, initial]);
+
   const next = offer.skills.find((skill) => skill.state !== "secure")?.key;
   const toggle = (key: string) => setShown((current) => (current === key ? null : key));
   const sessionHref = (done: BoardDone) => `${lessonHref}/board?session=${encodeURIComponent(done.sessionId)}`;
@@ -208,7 +283,13 @@ export function LessonBoard({ offer, lessonHref, practiceHref, language }: { off
                     <p className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                       <span className={cn("rounded-full px-2 py-0.5 font-medium", STATE_TONE[skill.state])}>{t.states[skill.state]}</span>
                       {skill.done && <DoneMark done={skill.done} language={language} open={shown === skill.key} onToggle={() => toggle(skill.key)} id={foundId} />}
-                      {skill.key === next && <span className="font-medium text-ring">{t.next}</span>}
+                      {finishing === skill.key && (
+                        <span role="status" className="inline-flex items-center gap-1 text-muted-foreground">
+                          <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                          {t.finishing}
+                        </span>
+                      )}
+                      {skill.key === next && finishing !== skill.key && <span className="font-medium text-ring">{t.next}</span>}
                     </p>
                   </div>
                   <Link
@@ -240,6 +321,12 @@ export function LessonBoard({ offer, lessonHref, practiceHref, language }: { off
               {offer.lessonOpen ? t.continue : t.lesson}
               <ArrowRight className="size-3.5" aria-hidden="true" />
             </Link>
+            {finishing === null && (
+              <span role="status" className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                {t.finishing}
+              </span>
+            )}
             {offer.lessonDone && (
               <span className="text-xs">
                 <DoneMark done={offer.lessonDone} language={language} open={shown === "lesson"} onToggle={() => toggle("lesson")} id="board-found-lesson" />

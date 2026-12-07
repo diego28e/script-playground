@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import Link from "next/link";
+import { IntentLink } from "@/components/courses/intent-link";
 import { ArrowLeft, ArrowRight, Check, ChevronRight, CircleDashed, GripVertical, ListTree, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { openSiteMenu } from "@/components/layout/site-menu-store";
 import type { LessonStatus } from "@/actions/lessons";
@@ -70,7 +71,7 @@ export function OutlineTree({ data, progress, currentHref, t }: TreeProps) {
                                     const state = progress[lesson.id];
                                     return (
                                         <li key={lesson.id}>
-                                            <Link
+                                            <IntentLink
                                                 href={href}
                                                 aria-current={active ? "page" : undefined}
                                                 data-current-lesson={active || undefined}
@@ -91,7 +92,7 @@ export function OutlineTree({ data, progress, currentHref, t }: TreeProps) {
                                                 <span className="min-w-0 flex-1">
                                                     <InlineCode text={lesson.title} />
                                                 </span>
-                                            </Link>
+                                            </IntentLink>
                                         </li>
                                     );
                                 })}
@@ -366,13 +367,13 @@ function RailButton({ label, hint, onClick, children }: { label: string; hint: s
 function RailLink({ href, label, children }: { href: string; label: string; children: React.ReactNode }) {
     return (
         <Tip content={label} side="right">
-            <Link
+            <IntentLink
                 href={href}
                 aria-label={label}
                 className="flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
                 {children}
-            </Link>
+            </IntentLink>
         </Tip>
     );
 }

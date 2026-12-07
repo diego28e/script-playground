@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { ArrowLeft, Maximize, SquarePen } from "lucide-react";
 import { toast } from "sonner";
 import { startNewBoard } from "@/actions/board";
@@ -10,6 +10,7 @@ import { useLanguage } from "@/components/providers/language-provider";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Tip } from "@/components/ui/tip";
 import { useBoardFullscreen } from "@/components/courses/board-fullscreen";
+import { noteEnded } from "@/lib/board/ended-note";
 import type { SkillStateName } from "@/lib/board/context";
 import { cn } from "@/lib/utils";
 
@@ -78,6 +79,16 @@ export function BoardFrame({
   const frameRef = useRef<HTMLIFrameElement>(null);
   const boardOrigin = useMemo(() => new URL(src).origin, [src]);
   const { full, enter, onFrameLoad } = useBoardFullscreen(shell, frameRef, boardOrigin);
+
+  // The learner ended the lesson on the board: the lesson page will wait for its summary (lib/board/ended-note.ts).
+  useEffect(() => {
+    const onMessage = (event: MessageEvent<{ source?: unknown; type?: unknown }>) => {
+      if (event.origin !== boardOrigin || event.source !== frameRef.current?.contentWindow) return;
+      if (event.data?.source === "didactra" && event.data.type === "ended") noteEnded({ lessonId, skillKey, at: Date.now() });
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [boardOrigin, lessonId, skillKey]);
 
   const newBoard = async () => {
     const ok = await confirm({ title: t.confirmTitle, description: t.confirmText, confirmLabel: t.confirmLabel, icon: SquarePen });

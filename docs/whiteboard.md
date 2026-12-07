@@ -54,6 +54,15 @@ skill being learned, the lesson that teaches it, the learner's profile, and how 
       do (a `PracticeRequest` already resolved to the skill). It's never marked mastered: practice decides that.
     - **the summary joins the learner profile** (`learnFromBoardSummary` in `lib/voice/profile.ts`), after the answer
       (`after()`), so the voice teachers and the coach know what the board found.
+  - **Ending a lesson, seen on the lesson page** (2026-12-07, the admin's report: a skill ended on the board showed as
+    not done until another lesson was opened and this one again). `ended` arrives about half a minute after the click:
+    Didactra waits for the voice job to close, then writes the summary (on the server, 30 s and 53 s for the two
+    lessons of that day; the summary itself took about 4 s). The board tells its frame at once
+    (`{ source: "didactra", type: "ended" }`, from its origin only); the frame notes it in the tab
+    (`lib/board/ended-note.ts`), and the lesson page's panel shows "Wrapping up on the board: writing what you did…"
+    on that skill and asks again every 4 s (`getBoardOffer` in `actions/board.ts`) until the summary is there, for 3
+    minutes at most. Back on the tab while a board is open, the panel asks once more. Checked locally: the note shown,
+    then "Done on the board" 4 s after an ended session with a summary appeared, with no reload.
   - Each event's id is kept (`BoardSessionEvent`), so one sent again is applied once.
 - **Spend:** Admin → Spend has a **Whiteboard** section: the month's sessions by learner, with Didactra's minutes and
   cost. Didactra uses the platform's Deepgram project and tags every call: `adc-whiteboard-listen` and

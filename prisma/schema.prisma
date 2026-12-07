@@ -1,5 +1,8 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  // A query with nested relations (a course's modules and lessons, a lesson's videos and audio) is one SQL statement
+  // with joins, not one per level: each level was a round trip to the database (docs/performance.md).
+  previewFeatures = ["relationJoins"]
 }
 
 datasource db {

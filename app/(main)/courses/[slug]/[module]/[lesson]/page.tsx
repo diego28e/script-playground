@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { currentViewer } from "@/lib/viewer";
 import { lessonPath } from "@/lib/lab";
-import { getLessonWorkspace } from "@/actions/lessons";
+import { getLessonWorkspace } from "@/lib/lesson-workspace";
 import { LessonWorkspace } from "@/components/courses/lesson-workspace";
 import { OUTLINE_COOKIE, readOutlinePreference } from "@/lib/outline-preference";
 import { LessonMarkdown } from "@/components/courses/lesson-markdown";
@@ -36,8 +36,15 @@ export default async function LessonPage({ params }: Props) {
     if (!result.data) notFound();
     const { videos: storedVideos, audio: storedAudio, ...lesson } = result.data.lesson;
     const data = { ...result.data, lesson };
-    // Where the recordings pause for a step on the learner's computer, when the course does (docs/lesson-stops.md).
-    const stops = await lessonPlayerStops(lesson.id);
+    // The rest needs only the lesson, so it runs at once: where the recordings pause for a step on the learner's
+    // computer (docs/lesson-stops.md), learning on the whiteboard (docs/whiteboard.md: admins only for now, where it is
+    // set up), and the outline's width and fold as the learner left them (rendered so from the start, with no jump).
+    const viewer = await currentViewer();
+    const [stops, board, cookieStore] = await Promise.all([
+        lessonPlayerStops(lesson.id),
+        boardAllowed(viewer) && viewer ? boardOffer(viewer.id, data.course.id, lesson.id) : null,
+        cookies(),
+    ]);
 
     // The lesson's audio, signed here like the videos (docs/lesson-audio.md).
     const audio: LessonAudioTrack | null = storedAudio?.audioPath
@@ -49,7 +56,7 @@ export default async function LessonPage({ params }: Props) {
               timings: storedAudio.audioScript ? readTimings(storedAudio.timings, transcriptWords(storedAudio.audioScript).length) : null,
               key: `${lesson.id}:${storedAudio.revision}`,
               // Asking the teacher needs a signed-in learner and the lab's learning service (docs/lesson-tutor.md).
-              tutor: Boolean(process.env.LESSON_TUTOR_URL && process.env.LESSON_TUTOR_SECRET && (await currentViewer())),
+              tutor: Boolean(process.env.LESSON_TUTOR_URL && process.env.LESSON_TUTOR_SECRET && viewer),
               stops: stops.get(AUDIO_MEDIA) ?? [],
           }
         : null;
@@ -94,12 +101,7 @@ export default async function LessonPage({ params }: Props) {
         );
     }
 
-    // Learning on the whiteboard (docs/whiteboard.md): admins only for now, where it is set up.
-    const viewer = await currentViewer();
-    const board = boardAllowed(viewer) && viewer ? await boardOffer(viewer.id, data.course.id, lesson.id) : null;
-
-    // The outline's width and fold, as the learner left them: rendered so from the start, with no jump.
-    const outline = readOutlinePreference((await cookies()).get(OUTLINE_COOKIE)?.value);
+    const outline = readOutlinePreference(cookieStore.get(OUTLINE_COOKIE)?.value);
 
     // The practice scratchbook beside a lesson with code in the course's language, or a challenge (lib/lesson-scratchbook.ts).
     const scratchbook = lessonScratchbook(data.course, data.lesson.body, Boolean(viewer));

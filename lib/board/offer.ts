@@ -36,9 +36,12 @@ export function boardAllowed(viewer: { role?: string | null } | null): boolean {
 
 /** The lesson's skills as the whiteboard teaches them, when its practice draft is approved; else none. */
 export async function lessonSkills(lessonId: string) {
-  const approved = await prisma.practiceLessonDraft.findFirst({ where: { lessonId, status: "APPROVED" }, select: { id: true } });
-  if (!approved) return [];
-  return prisma.practiceSkill.findMany({ where: { lessonId }, orderBy: { position: "asc" }, select: { key: true, labelEs: true, labelEn: true } });
+  // Both at once: the skills are dropped when the draft isn't approved.
+  const [approved, skills] = await Promise.all([
+    prisma.practiceLessonDraft.findFirst({ where: { lessonId, status: "APPROVED" }, select: { id: true } }),
+    prisma.practiceSkill.findMany({ where: { lessonId }, orderBy: { position: "asc" }, select: { key: true, labelEs: true, labelEn: true } }),
+  ]);
+  return approved ? skills : [];
 }
 
 export async function boardOffer(userId: string, courseId: string, lessonId: string): Promise<BoardOffer> {

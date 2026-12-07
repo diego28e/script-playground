@@ -2,6 +2,7 @@
 
 import { useEffect, useOptimistic, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
+import { IntentLink } from "@/components/courses/intent-link";
 import { useRouter, useSearchParams } from "next/navigation";
 import ReactMarkdown from "react-markdown";
 import { toast } from "sonner";
@@ -20,7 +21,8 @@ import {
     Sparkles,
 } from "lucide-react";
 import type { LessonKind } from "@prisma/client";
-import type { getLessonWorkspace, LessonStatus } from "@/actions/lessons";
+import type { LessonStatus } from "@/actions/lessons";
+import type { getLessonWorkspace } from "@/lib/lesson-workspace";
 import { recordLessonOpened, setLessonCompleted } from "@/actions/lessons";
 import { enrollInCourse } from "@/actions/courses";
 import { useLanguage } from "@/components/providers/language-provider";
@@ -380,7 +382,7 @@ export function LessonWorkspace({ data, signedIn, reading, videos, audio, board,
                     </div>
                     {inLab && <p className="mt-3 max-w-2xl text-xs leading-relaxed text-muted-foreground">{notebookTab ? t.labHintTabs : t.labHint}</p>}
                     {audio && <LessonAudio key={audio.key} track={audio} lessonId={lesson.id} lessonTitle={lesson.title.replaceAll("`", "")} language={language} />}
-                    {board && <LessonBoard offer={board} lessonHref={here} practiceHref={`/practice/${course.slug}`} language={language} />}
+                    {board && <LessonBoard offer={board} lessonId={lesson.id} lessonHref={here} practiceHref={`/practice/${course.slug}`} language={language} />}
                     {notebookTab && (
                         <div role="tablist" aria-label={t.tabs} className="mt-6 inline-flex rounded-full bg-muted p-1">
                             {(["lesson", "notebook"] as const).map((id) => (
@@ -511,7 +513,7 @@ function NeighbourLink({
     direction: "previous" | "next";
 }) {
     return (
-        <Link
+        <IntentLink
             href={href}
             className={cn(
                 "group flex flex-col gap-1 rounded-2xl border border-border bg-card p-4 shadow-[var(--shadow-tile)] transition-colors hover:border-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -527,6 +529,6 @@ function NeighbourLink({
                 {lesson.code && <span className="mr-1.5 font-mono text-xs text-muted-foreground">{lesson.code}</span>}
                 <InlineCode text={lesson.title} />
             </span>
-        </Link>
+        </IntentLink>
     );
 }

@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { currentViewer } from "@/lib/viewer";
 import { lessonPath } from "@/lib/lab";
-import { getLessonWorkspace } from "@/actions/lessons";
+import { getLessonWorkspace } from "@/lib/lesson-workspace";
 import { boardAllowed, boardOffer, sessionFor } from "@/lib/board/offer";
 import { boardSecret, boardUrl, issueLaunch } from "@/lib/board/token";
 import { BoardFrame } from "@/components/courses/board-frame";

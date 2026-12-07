@@ -10,6 +10,12 @@ export const auth = betterAuth({
     database: prismaAdapter(prisma, {
         provider: "postgresql",
     }),
+    session: {
+        // The session (with the user's role) is kept for 5 minutes in a signed cookie, so a page or an action reads it
+        // without a database round trip (docs/performance.md). The browser's own session check renews it. A sign-out
+        // clears it at once; a role changed by an admin, or a session revoked elsewhere, takes up to 5 minutes to apply.
+        cookieCache: { enabled: true, maxAge: 5 * 60 },
+    },
     user: {
         additionalFields: {
             role: {
