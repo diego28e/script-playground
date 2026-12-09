@@ -98,13 +98,14 @@ export async function createPracticeJob(input: {
   }
 
   const job = await prisma.practiceJob.create({
-    // Drafts one at a time either way: a lesson's draft builds on the skills of the lessons before it.
+    // Drafts one at a time either way: a lesson's draft builds on the skills of the lessons before it. Tasks: the
+    // worker writes 2 at a time; a Claude Code run, 4 (its workers, .claude/skills/practice-authoring/SKILL.md).
     data: {
       courseId: input.courseId,
       kind: input.kind,
       runner: input.runner ?? "WORKER",
       model: input.model,
-      concurrency: input.kind === "WRITE_TASKS" ? (input.runner === "CLAUDE_CODE" ? 3 : 2) : 1,
+      concurrency: input.kind === "WRITE_TASKS" ? (input.runner === "CLAUDE_CODE" ? 4 : 2) : 1,
       createdById: input.userId,
     },
   });

@@ -142,8 +142,8 @@ export async function nextItem(filter: { course?: string; kind?: PracticeJobKind
     status: "none",
     waiting,
     message: waiting
-      ? "Nothing to take right now: the remaining items are in progress in another run or wait for a retry. End this run."
-      : "No Claude Code job has work left. End this run.",
+      ? "Nothing to take right now: the remaining items are held by other workers or wait for a retry. Ask again in a minute; stop if it stays so."
+      : "No Claude Code job has work left. Stop.",
   };
 }
 

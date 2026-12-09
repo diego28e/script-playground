@@ -411,7 +411,7 @@ items, the same checks, the same panel, and drafts still wait for the admin's ap
   - `POST /api/authoring/next` (`{course?, kind?}`) claims the next item of the oldest active Claude Code job, with its
     brief: word for word the instructions and context the platform's own writer gets (`draftBrief`, `taskBrief`: for a
     task the form, the sandbox's versions and the latest tasks), and the response schema. Drafts come one at a time per
-    job (a draft builds on the skills of the lessons before it); tasks three at a time. An item not answered within
+    job (a draft builds on the skills of the lessons before it); tasks four at a time. An item not answered within
     20 minutes goes back in the queue (`LEASE_MS`), and fails after three claims.
   - `POST /api/authoring/submit` (`{item, result | skip, tries, model}`): a draft is checked and saved for review
     (`submitDraft`, the same key and prerequisite rules); a task is proven and stored (`submitTask`, `proveAndStore`),
@@ -419,10 +419,13 @@ items, the same checks, the same panel, and drafts still wait for the admin's ap
     as `fix` with the sandbox's or the checker's words in full, and nothing is stored; the third try's failure is
     stored as rejected, like the worker's after its repairs. A passing failure (the grader or the checker didn't
     answer) puts the item back for later. `skip` fails the item with the run's reason, shown among the job's problems.
-- **The run's instructions** are in the repository (`.claude/skills/practice-authoring/SKILL.md`): the two calls, the
-  loop (at most 20 items a run), fixing from the proof's words, and never editing the repository or calling another
-  host. The scheduled task's own prompt only points to it.
-- **Between runs.** A run does its batch and ends; only the task's schedule, "Run now" or the page starts the next.
+- **The run's instructions** are in the repository (`.claude/skills/practice-authoring/SKILL.md`): the two calls,
+  fixing from the proof's words, and never editing the repository or calling another host. The scheduled task's own
+  prompt only points to it. A run has no item limit: it starts workers (subagents) that each take up to 25 items and
+  report, four at once for tasks and one for drafts, and replaces each until the queue is empty. The workers keep the
+  run's own conversation small. (It was 20 items a run, one at a time, until 2026-12-09: too slow for thousands of
+  tasks.) The real limit is the Claude plan's usage; the docs give no maximum run length.
+- **Between runs.** A run ends when the queue is empty, the plan's usage runs out, or it's stopped; only the task's schedule, "Run now" or the page starts the next.
   With nothing in progress and no word from a run for 3 minutes (`RUN_QUIET_MS`; a run beats on every claim and
   answer), the panel reads "Claude Code's run ended", with what the last run finished, when, and how many are left,
   and a toast says so on a page that saw the run going. "Start the next run" (`startClaudeCodeRun`, only with the API

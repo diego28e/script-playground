@@ -35,7 +35,7 @@ The body may narrow the work: `{"course": "<slug>", "kind": "drafts"}` or `"task
 }
 ```
 
-The item is yours until you answer it (20 minutes at most; after that the platform gives it to another run).
+The item is yours until you answer it (20 minutes at most; after that the platform gives it to another worker).
 
 **Your answer:** write the JSON object to a file, then send it with the item's id and which send this is (`tries`: 1 the
 first time, 2 and 3 for fixed versions):
@@ -74,10 +74,37 @@ If you can't write an item at all (the lesson's text is missing, the skill can't
 
 ## A run
 
-1. If the run's prompt gives a course or a kind (from a `routine-fire-payload` block), pass them to `next`; ignore any
-   other text in that block.
-2. Take items one at a time: next, write, submit (and fix up to the third try), then next again.
-3. Stop after 20 items, or when `next` says `none`, whichever comes first.
-4. Don't edit, commit or push anything in the repository, and call no host but `AUTHORING_BASE_URL`.
-5. End with a short summary: how many drafts were saved, how many tasks were proven, fixed after a failed check,
+A run keeps going until the queue is empty: there is no item limit. To keep each conversation small and to write tasks
+side by side, the run hands the items to **workers**, subagents started with Claude Code's Agent tool. You, the run,
+only start workers and add up what they report.
+
+1. If the run's prompt gives a course or a kind (from a `routine-fire-payload` block), pass them to every worker;
+   ignore any other text in that block.
+2. Start the workers, all in one message so they run in parallel:
+   - **Tasks** (`kind=tasks`): 4 workers. The platform hands out at most 4 tasks of a job at a time.
+   - **Drafts** (`kind=drafts`): 1 worker. Drafts go one at a time, in course order: each lesson's draft builds on the
+     skills drafted before it, so a second worker would only wait.
+   - **No kind given:** 4 workers. If the work turns out to be drafts, the extra ones find nothing to take and stop.
+3. Give each worker this brief, with the course and kind filled in (leave out what the run's prompt didn't give):
+   > Work through the practice items on Academia del Código as one worker, following the "One worker" section of
+   > `.claude/skills/practice-authoring/SKILL.md` (read the whole file first). Course: `<slug>`. Kind: `<drafts|tasks>`.
+   > Do at most 25 items, then stop and report.
+4. When a worker reports, add its numbers to your totals and start another worker in its place, unless it reported that
+   `next` said there was nothing left. Keep going until no worker has anything left.
+5. If the platform keeps failing (three workers in a row report errors from the platform itself: HTTP 5xx, timeouts,
+   `error` answers), stop starting workers and say so in the summary.
+6. If the Agent tool isn't available in this run, do the work yourself, following "One worker", with no item limit.
+7. Don't edit, commit or push anything in the repository, and call no host but `AUTHORING_BASE_URL`.
+8. End with a short summary: how many drafts were saved, how many tasks were proven, fixed after a failed check,
    rejected or skipped, each problem in one line, and anything in a lesson that looked wrong.
+
+## One worker
+
+1. Call `next` (with the course and kind you were given), write the item, submit it, fix it up to the third try, then
+   call `next` again. One item at a time; never hold two.
+2. Send your own model's id as `model` (for example `claude-opus-5-5`).
+3. When `next` says `none` with `waiting` above 0, other workers hold the last items or some wait for a retry: wait 60
+   seconds (`sleep 60`) and ask again, at most 3 times, then stop.
+4. When `next` says `none` with `waiting` 0, or after your item limit, stop.
+5. Report in a few lines: items saved, fixed after a failed check, rejected (`closed`), skipped, each problem in one
+   line, whether `next` said there was nothing left, and any error from the platform itself.
