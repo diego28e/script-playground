@@ -133,13 +133,10 @@ export type DraftResult =
   | { ok: false; error: string };
 
 /**
- * Drafts one lesson's skills and saves them as DRAFTED. A skill whose key the lesson already had is updated in place
- * (its id, and the prerequisites later lessons drew to it, are kept); skills the new draft no longer has are removed.
+ * What a drafting model is told about one lesson: its course's outline, the lesson (objectives, prerequisites and its
+ * text), and the skills earlier lessons already have; with what saving the draft needs. Null when the lesson is gone.
  */
-export async function draftLesson(lessonId: string, userId: string, model?: string, budgetMs = REQUEST_BUDGET_MS): Promise<DraftResult> {
-  // The whole draft, models and fallbacks included, ends inside one Amplify request (lib/request-budget.ts); the
-  // practice worker (no request limit) gives it longer.
-  const deadline = Date.now() + budgetMs;
+export async function draftBrief(lessonId: string) {
   const lesson = await prisma.lesson.findUnique({
     where: { id: lessonId },
     select: {
@@ -170,7 +167,7 @@ export async function draftLesson(lessonId: string, userId: string, model?: stri
       },
     },
   });
-  if (!lesson) return { ok: false, error: "Lesson not found." };
+  if (!lesson) return null;
   const course = lesson.module.course;
 
   // Skills of earlier lessons, in course order: the ones this lesson may build on.
@@ -191,7 +188,24 @@ export async function draftLesson(lessonId: string, userId: string, model?: stri
     `# EXISTING SKILLS (earlier lessons; key — label (lesson))\n${earlier.map((skill) => `- ${skill.key} — ${skill.labelEn} (${skill.lesson.code ?? ""})`).join("\n") || "(none yet)"}`,
     text ? `# The lesson itself\n${text}` : "# The lesson itself\n(not available: work from the objectives)",
   ].join("\n\n");
-  const contents: Content[] = [{ role: "user", parts: [{ text: context }, { text: "Propose this lesson's skills as the JSON object." }] }];
+  return { lesson, course, allSkills, earlier, context, system: draftPrompt(practiceLanguage(course.practiceLanguage)), instruction: DRAFT_INSTRUCTION };
+}
+type Brief = NonNullable<Awaited<ReturnType<typeof draftBrief>>>;
+
+/** The last words a drafting model gets, after the lesson. */
+export const DRAFT_INSTRUCTION = "Propose this lesson's skills as the JSON object.";
+
+/**
+ * Drafts one lesson's skills and saves them as DRAFTED. A skill whose key the lesson already had is updated in place
+ * (its id, and the prerequisites later lessons drew to it, are kept); skills the new draft no longer has are removed.
+ */
+export async function draftLesson(lessonId: string, userId: string, model?: string, budgetMs = REQUEST_BUDGET_MS): Promise<DraftResult> {
+  // The whole draft, models and fallbacks included, ends inside one Amplify request (lib/request-budget.ts); the
+  // practice worker (no request limit) gives it longer.
+  const deadline = Date.now() + budgetMs;
+  const brief = await draftBrief(lessonId);
+  if (!brief) return { ok: false, error: "Lesson not found." };
+  const contents: Content[] = [{ role: "user", parts: [{ text: brief.context }, { text: brief.instruction }] }];
 
   const chosen = isAuthoringModel(model) ? model : undefined;
   const result = await generateWithFallback({
@@ -203,7 +217,7 @@ export async function draftLesson(lessonId: string, userId: string, model?: stri
     deadline,
     contents,
     config: {
-      systemInstruction: draftPrompt(practiceLanguage(course.practiceLanguage)),
+      systemInstruction: brief.system,
       responseMimeType: "application/json",
       responseSchema: RESPONSE_SCHEMA,
       thinkingConfig: { thinkingLevel: "LOW" as ThinkingLevel },
@@ -220,6 +234,27 @@ export async function draftLesson(lessonId: string, userId: string, model?: stri
   } catch {
     return { ok: false, error: `${result.model} answered, but not with the skills JSON. Try again or choose another model.` };
   }
+  return saveDraft(brief, draft, result.model, result.traceId);
+}
+
+/**
+ * A draft written elsewhere (a Claude Code scheduled task, lib/practice/authoring.ts), checked and saved like a
+ * model's: the same schema, key rules and prerequisites. `lessonId` is the lesson its brief was for.
+ */
+export async function submitDraft(lessonId: string, raw: unknown, model: string): Promise<DraftResult & { detail?: string }> {
+  const parsed = DraftSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.slice(0, 5).map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+    return { ok: false, error: "The draft doesn't match the skills JSON.", detail: issues.join("\n") };
+  }
+  const brief = await draftBrief(lessonId);
+  if (!brief) return { ok: false, error: "Lesson not found." };
+  return saveDraft(brief, parsed.data.skills, model);
+}
+
+/** Checks a lesson's proposed skills against the course's graph and saves them, with their prerequisites, as DRAFTED. */
+async function saveDraft(brief: Brief, draft: SkillDraft[], model: string, traceId?: string): Promise<DraftResult> {
+  const { lesson, course, allSkills, earlier } = brief;
 
   // Keys: normalised, unique in the course. A key an earlier lesson already uses means a repeated skill: dropped.
   const dropped: string[] = [];
@@ -282,10 +317,10 @@ export async function draftLesson(lessonId: string, userId: string, model?: stri
     }
     await tx.practiceLessonDraft.upsert({
       where: { lessonId: lesson.id },
-      create: { lessonId: lesson.id, model: result.model, traceId: result.traceId },
-      update: { status: "DRAFTED", model: result.model, traceId: result.traceId, draftedAt: new Date(), approvedAt: null, approvedById: null },
+      create: { lessonId: lesson.id, model, traceId },
+      update: { status: "DRAFTED", model, traceId: traceId ?? null, draftedAt: new Date(), approvedAt: null, approvedById: null },
     });
     return { skills: skills.length, edges };
   });
-  return { ok: true, ...saved, dropped, model: result.model };
+  return { ok: true, ...saved, dropped, model };
 }

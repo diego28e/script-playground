@@ -29,6 +29,7 @@ import { Input } from "@/components/ui/input";
 import { DotLoader } from "@/components/ui/dot-loader";
 import { cn } from "@/lib/utils";
 import { LANGUAGE, practiceLanguage } from "@/lib/practice/language";
+import { CLAUDE_CODE_MODEL } from "@/lib/practice/runner";
 
 /** The course's code practice language, as its skills' labels name it (Admin → Courses; docs/practice.md, "Languages"). */
 const CodeLanguageLabel = createContext("Python");
@@ -91,6 +92,7 @@ export function PracticeGraphEditor({ data }: { data: PracticeGraphData }) {
       key={course.id}
       course={course}
       models={data.models}
+      claudeCode={data.claudeCode}
       courses={data.courses.length > 1 ? data.courses.map(({ id, title }) => ({ id, title })) : null}
       onCourse={setCourseId}
     />
@@ -100,11 +102,14 @@ export function PracticeGraphEditor({ data }: { data: PracticeGraphData }) {
 function CourseReview({
   course,
   models,
+  claudeCode,
   courses,
   onCourse,
 }: {
   course: Course;
   models: PracticeGraphData["models"];
+  /** Whether bulk work can run in the Claude Code scheduled task (docs/practice.md, "Claude Code"). */
+  claudeCode: boolean;
   courses: { id: string; title: string }[] | null;
   onCourse: (id: string) => void;
 }) {
@@ -136,8 +141,12 @@ function CourseReview({
   // the browser's value after hydration.
   const stored = useSyncExternalStore(subscribeStorage, storedModel, () => null);
   const [picked, setPicked] = useState<string | null>(null);
-  const known = (value: string | null) => (value && models.some((entry) => entry.id === value) ? value : null);
+  // Bulk work (drafting the remaining lessons, writing the missing tasks) can also run in the Claude Code scheduled
+  // task, which writes them itself; one lesson's draft, here and now, always uses a model.
+  const jobModels = useMemo(() => (claudeCode ? [...models, { id: CLAUDE_CODE_MODEL, label: "Claude Code (scheduled task)" }] : models), [claudeCode, models]);
+  const known = (value: string | null) => (value && jobModels.some((entry) => entry.id === value) ? value : null);
   const model = known(picked) ?? known(stored) ?? DEFAULT_MODEL;
+  const inClaudeCode = model === CLAUDE_CODE_MODEL;
   const setModel = (value: string) => {
     setPicked(value);
     try {
@@ -250,7 +259,7 @@ function CourseReview({
   const redraftChanged = async () => {
     const ok = await confirm({
       title: `Redraft ${changedCount} changed ${changedCount === 1 ? "lesson" : "lessons"}?`,
-      detail: `Starting with ${models.find((entry) => entry.id === model)?.label ?? model ?? "the default model"}`,
+      detail: inClaudeCode ? "In the Claude Code scheduled task" : `Starting with ${models.find((entry) => entry.id === model)?.label ?? model ?? "the default model"}`,
       description:
         "Their text changed after their skills were drafted. The model drafts each one again from the new text: a skill that keeps its key keeps its place and learners' history, and each lesson goes back to review. Nothing reaches learners until you approve and publish a version.",
       confirmLabel: "Redraft",
@@ -264,7 +273,8 @@ function CourseReview({
     [course.stages, course.tasks],
   );
   // Every published stage with no proven task yet gets one, written and proven by the worker (lib/practice/jobs.ts).
-  const writeMissing = () => startJob("WRITE_TASKS");
+  // With Claude Code chosen, the scheduled task writes them instead of the worker.
+  const writeMissing = () => startJob("WRITE_TASKS", inClaudeCode ? model : undefined);
 
   const publish = () =>
     startPublish(async () => {
@@ -370,13 +380,19 @@ function CourseReview({
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-2 text-sm text-muted-foreground">
             Model
-            <Tip content="Drafting starts with this model; if it fails, the next ones in the list take over.">
+            <Tip
+              content={
+                claudeCode
+                  ? "Drafting starts with this model; if it fails, the next ones in the list take over. Claude Code: the scheduled task drafts the remaining lessons and writes the missing tasks itself."
+                  : "Drafting starts with this model; if it fails, the next ones in the list take over."
+              }
+            >
               <select
                 value={model}
                 onChange={(event) => setModel(event.target.value)}
                 className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
               >
-                {models.map((entry) => (
+                {jobModels.map((entry) => (
                   <option key={entry.id} value={entry.id}>
                     {entry.label}
                   </option>
@@ -434,7 +450,7 @@ function CourseReview({
           <LessonDetail
             key={selected.id}
             lesson={selected}
-            model={model}
+            model={inClaudeCode ? DEFAULT_MODEL : model}
             lang={lang}
             onLang={setLang}
             skillRefs={skillRefs}

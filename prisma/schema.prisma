@@ -1454,10 +1454,19 @@ enum PracticeJobItemStatus {
   FAILED
 }
 
+// Who carries a job out (docs/practice.md, "Claude Code"): the practice worker on the lab server, through the model
+// APIs, or a Claude Code scheduled task, which writes the drafts and tasks itself and hands them to the platform's
+// authoring API (app/api/authoring) to be proven and stored. The worker never takes a CLAUDE_CODE job.
+enum PracticeJobRunner {
+  WORKER
+  CLAUDE_CODE
+}
+
 model PracticeJob {
   id          String            @id @default(cuid())
   courseId    String
   kind        PracticeJobKind
+  runner      PracticeJobRunner @default(WORKER)
   status      PracticeJobStatus @default(QUEUED)
   // The model a draft starts with (DRAFT_LESSONS); tasks use the task writer's own choice.
   model       String?

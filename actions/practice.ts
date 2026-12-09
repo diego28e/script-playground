@@ -6,6 +6,7 @@ import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { AUTHORING_MODELS } from "@/lib/ai/gemini";
+import { claudeCodeAvailable } from "@/lib/practice/claude-code";
 import { addDiscoveryToCourse, courseDiscoveries, setDiscoveryStatus, type CourseDiscovery } from "@/lib/practice/discovery";
 import { draftLesson, normaliseKey } from "@/lib/practice/draft";
 import { publishGraph, type PublishedGraph } from "@/lib/practice/graph";
@@ -82,6 +83,8 @@ export async function getPracticeGraph() {
   const discovered = await prisma.practiceDiscoveredEdge.groupBy({ by: ["courseId"], where: { status: "PROPOSED" }, _count: { _all: true } });
   return {
     models: AUTHORING_MODELS.map(({ model, label }) => ({ id: model, label })),
+    // Bulk work can run in the Claude Code scheduled task once the authoring API has its token (docs/practice.md).
+    claudeCode: claudeCodeAvailable(),
     courses: courses.map(({ skillGraphs, ...course }) => {
       const latest = skillGraphs[0] ?? null;
       const graph = latest ? (latest.graph as unknown as PublishedGraph).graph : null;

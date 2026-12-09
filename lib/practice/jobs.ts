@@ -1,4 +1,4 @@
-import { Prisma, type PracticeJob, type PracticeJobItem, type PracticeJobKind } from "@prisma/client";
+import { Prisma, type PracticeJob, type PracticeJobItem, type PracticeJobKind, type PracticeJobRunner } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { logAi } from "@/lib/ai/gemini";
 import { draftLesson } from "@/lib/practice/draft";
@@ -25,7 +25,7 @@ const PROBLEMS = 200;
 /** A skill with this many rejected tasks in one job, repairs and all, is flagged: its tasks may need a live service. */
 const STRUGGLING = 3;
 
-const ACTIVE = ["QUEUED", "RUNNING", "STOPPING"] as const;
+export const ACTIVE = ["QUEUED", "RUNNING", "STOPPING"] as const;
 
 const LADDER = ["recognise", "recall", "produce", "apply", "example", "complete", "write", "transfer"];
 const ladderOrder = (stages: string[]) => [...stages].sort((a, b) => (LADDER.indexOf(a) === -1 ? 99 : LADDER.indexOf(a)) - (LADDER.indexOf(b) === -1 ? 99 : LADDER.indexOf(b)));
@@ -56,7 +56,15 @@ export async function changedLessons(courseId: string): Promise<{ id: string; co
   return lessons.filter((lesson) => lesson.practiceDraft && lesson.contentChangedAt! > lesson.practiceDraft.draftedAt).map(({ id, code, title }) => ({ id, code, title }));
 }
 
-export async function createPracticeJob(input: { courseId: string; kind: PracticeJobKind; userId: string; model?: string; changedOnly?: boolean }): Promise<{ ok: true; job: PracticeJob; items: number } | { ok: false; error: string }> {
+export async function createPracticeJob(input: {
+  courseId: string;
+  kind: PracticeJobKind;
+  userId: string;
+  model?: string;
+  changedOnly?: boolean;
+  /** Who carries it out: the lab's worker (the default), or a Claude Code scheduled task (lib/practice/authoring.ts). */
+  runner?: PracticeJobRunner;
+}): Promise<{ ok: true; job: PracticeJob; items: number } | { ok: false; error: string }> {
   const active = await prisma.practiceJob.findFirst({ where: { courseId: input.courseId, status: { in: [...ACTIVE] } }, select: { id: true } });
   if (active) return { ok: false, error: "A job is already running for this course. Stop it first, or wait for it to finish." };
 
@@ -80,18 +88,37 @@ export async function createPracticeJob(input: { courseId: string; kind: Practic
   }
 
   const job = await prisma.practiceJob.create({
-    data: { courseId: input.courseId, kind: input.kind, model: input.model, concurrency: input.kind === "WRITE_TASKS" ? 2 : 1, createdById: input.userId },
+    // Drafts one at a time either way: a lesson's draft builds on the skills of the lessons before it.
+    data: {
+      courseId: input.courseId,
+      kind: input.kind,
+      runner: input.runner ?? "WORKER",
+      model: input.model,
+      concurrency: input.kind === "WRITE_TASKS" ? (input.runner === "CLAUDE_CODE" ? 3 : 2) : 1,
+      createdById: input.userId,
+    },
   });
   // In chunks: a course can have thousands of stages.
   for (let at = 0; at < items.length; at += 1000) {
     await prisma.practiceJobItem.createMany({ data: items.slice(at, at + 1000).map((item) => ({ ...item, jobId: job.id })) });
   }
-  log("practice.job.created", { jobId: job.id, courseId: input.courseId, kind: input.kind, items: items.length, userId: input.userId });
+  log("practice.job.created", { jobId: job.id, courseId: input.courseId, kind: input.kind, runner: job.runner, items: items.length, userId: input.userId });
   return { ok: true, job, items: items.length };
 }
 
 /** Stop: a queued job stops at once; a running one finishes the items in progress first (the worker sees STOPPING). */
 export async function stopPracticeJob(jobId: string): Promise<boolean> {
+  // A Claude Code job stops at once: an item a run holds goes back to the queue, and that run's answer is refused
+  // (lib/practice/authoring.ts), so it moves on and finds nothing left.
+  const claude = await prisma.practiceJob.findUnique({ where: { id: jobId }, select: { runner: true, status: true } });
+  if (claude?.runner === "CLAUDE_CODE" && (ACTIVE as readonly string[]).includes(claude.status)) {
+    await prisma.$transaction([
+      prisma.practiceJobItem.updateMany({ where: { jobId, status: "RUNNING" }, data: { status: "PENDING", attempts: { decrement: 1 } } }),
+      prisma.practiceJob.update({ where: { id: jobId }, data: { status: "STOPPED", finishedAt: new Date() } }),
+    ]);
+    log("practice.job.finished", { jobId, status: "STOPPED" });
+    return true;
+  }
   const queued = await prisma.practiceJob.updateMany({ where: { id: jobId, status: "QUEUED" }, data: { status: "STOPPED", finishedAt: new Date() } });
   if (queued.count) return true;
   const running = await prisma.practiceJob.updateMany({ where: { id: jobId, status: "RUNNING" }, data: { status: "STOPPING" } });
@@ -119,11 +146,14 @@ export async function jobView(courseId: string) {
   const active = (ACTIVE as readonly string[]).includes(job.status);
   // Since the job started, how long each finished item has taken on average, for "about … left".
   const elapsed = job.startedAt ? (Date.now() - job.startedAt.getTime()) / 1000 : 0;
-  const left = active && finished > 0 && elapsed > 0 ? Math.round((elapsed / finished) * (total - finished)) : null;
-  const quiet = active && (job.heartbeatAt ? Date.now() - job.heartbeatAt.getTime() > WORKER_QUIET_MS : Date.now() - job.createdAt.getTime() > 30_000);
+  // Not for a Claude Code job: it moves only while a scheduled run is going, so its pace says nothing of the time left.
+  const left = active && job.runner === "WORKER" && finished > 0 && elapsed > 0 ? Math.round((elapsed / finished) * (total - finished)) : null;
+  // A Claude Code job is only worked on while a scheduled run is going: quiet between runs is normal.
+  const quiet = active && job.runner === "WORKER" && (job.heartbeatAt ? Date.now() - job.heartbeatAt.getTime() > WORKER_QUIET_MS : Date.now() - job.createdAt.getTime() > 30_000);
   return {
     id: job.id,
     kind: job.kind,
+    runner: job.runner,
     status: job.status,
     active,
     error: job.error,
@@ -149,7 +179,7 @@ export type PracticeJobView = NonNullable<Awaited<ReturnType<typeof jobView>>>;
 // --- The worker's side --------------------------------------------------------------------------------------------
 
 /** Takes the next item that may run (one at a time, so two workers never take the same one). */
-async function claimNext(jobId: string): Promise<PracticeJobItem | null> {
+export async function claimNext(jobId: string): Promise<PracticeJobItem | null> {
   const rows = await prisma.$queryRaw<PracticeJobItem[]>`
     UPDATE practice_job_item SET status = 'RUNNING', "startedAt" = now(), attempts = attempts + 1
     WHERE id = (
@@ -162,9 +192,9 @@ async function claimNext(jobId: string): Promise<PracticeJobItem | null> {
 }
 
 /** An outcome every later item would hit too: the job halts instead of failing item after item. */
-const HALTS = /allowance|isn't published|not published/i;
+export const HALTS = /allowance|isn't published|not published/i;
 
-type Outcome = { status: "OK" | "REJECTED"; result: string; model?: string } | { status: "RETRY"; result: string } | { status: "HALT"; result: string };
+export type Outcome = { status: "OK" | "REJECTED"; result: string; model?: string } | { status: "RETRY"; result: string } | { status: "HALT"; result: string };
 
 /** Does one item. Never throws: a throw is a passing failure, retried. */
 async function doItem(job: PracticeJob, item: PracticeJobItem): Promise<Outcome> {
@@ -189,7 +219,7 @@ async function doItem(job: PracticeJob, item: PracticeJobItem): Promise<Outcome>
 }
 
 /** Records an item's outcome: done, or back in the queue for a retry after a pause, or failed after the last attempt. */
-async function finishItem(job: PracticeJob, item: PracticeJobItem, outcome: Outcome) {
+export async function finishItem(job: PracticeJob, item: PracticeJobItem, outcome: Outcome) {
   const now = new Date();
   if (outcome.status === "OK" || outcome.status === "REJECTED") {
     await prisma.practiceJobItem.update({ where: { id: item.id }, data: { status: outcome.status, result: outcome.result.slice(0, 1000), model: outcome.model, finishedAt: now } });
@@ -213,7 +243,8 @@ export type WorkerState = { inFlight: Map<string, Promise<void>>; stopping: bool
  * job when it's done or stopped. Items run in the background (state.inFlight); the next tick sees their results.
  */
 export async function runWorkerTick(state: WorkerState) {
-  const job = await prisma.practiceJob.findFirst({ where: { status: { in: [...ACTIVE] } }, orderBy: { createdAt: "asc" } });
+  // Never a Claude Code job: those are written by a scheduled task, through the authoring API.
+  const job = await prisma.practiceJob.findFirst({ where: { status: { in: [...ACTIVE] }, runner: "WORKER" }, orderBy: { createdAt: "asc" } });
   if (!job) return;
   const now = new Date();
   if (job.status === "QUEUED") {
@@ -257,6 +288,6 @@ export async function runWorkerTick(state: WorkerState) {
  * worker, so anything RUNNING now is orphaned). Their attempt is given back.
  */
 export async function recoverOrphans() {
-  const recovered = await prisma.practiceJobItem.updateMany({ where: { status: "RUNNING" }, data: { status: "PENDING", attempts: { decrement: 1 } } });
+  const recovered = await prisma.practiceJobItem.updateMany({ where: { status: "RUNNING", job: { runner: "WORKER" } }, data: { status: "PENDING", attempts: { decrement: 1 } } });
   if (recovered.count) log("practice.job.recovered", { items: recovered.count });
 }

@@ -621,7 +621,16 @@ export const expectedSuccess = (difficulty: number) => 1 / (1 + Math.exp(difficu
 
 export type GenerateResult =
   | { ok: true; taskId: string; form: TaskForm; model: string; note: string }
-  | { ok: false; error: string; taskId?: string; form?: TaskForm; model?: string };
+  | {
+      ok: false;
+      error: string;
+      taskId?: string;
+      form?: TaskForm;
+      model?: string;
+      /** A failed proof: what the sandbox or the checker said in full, and whether fixing the task can help. */
+      detail?: string;
+      fixable?: boolean;
+    };
 
 /** The skill a task practises: its node (published, or a skill a diagnosis found), its lesson, and a graph to check items with. */
 async function skillFor(courseId: string, skillKey: string) {
@@ -759,7 +768,8 @@ async function proveAndStore(input: {
       else item = admitted.item;
     }
   }
-  if (!item && !input.keepRejected) return { ok: false, form, model, error: `It didn't pass its proof: ${reason}` };
+  const failure = proof.ok ? { fixable: false } : { detail: proof.detail, fixable: Boolean(proof.fixable) };
+  if (!item && !input.keepRejected) return { ok: false, form, model, error: `It didn't pass its proof: ${reason}`, ...failure };
 
   try {
     await prisma.practiceTask.create({
@@ -782,10 +792,44 @@ async function proveAndStore(input: {
       },
     });
   } catch {
-    return { ok: false, form, model, error: input.editedFromId ? "Nothing changed: the pool already has this exact task." : "The model repeated a task the pool already has." };
+    // A repeat: writing a different task fixes it.
+    return { ok: false, form, model, error: input.editedFromId ? "Nothing changed: the pool already has this exact task." : "The model repeated a task the pool already has.", fixable: true };
   }
-  if (!item) return { ok: false, taskId, form, model, error: `Rejected: ${reason}` };
+  if (!item) return { ok: false, taskId, form, model, error: `Rejected: ${reason}`, ...failure };
   return { ok: true, taskId, form, model, note: proof.ok ? `${proof.note}${repairs}` : "" };
+}
+
+/**
+ * What a writer needs for one task: the skill, the form (the one asked for when the stage takes it, else the form the
+ * stage's pool has least of), the course's language, and what the writer is told (the skill, stage and form, the
+ * sandbox's versions when known, and the pool's latest tasks so it doesn't repeat them).
+ */
+async function prepareTask(input: { courseId: string; skillKey: string; stage: string; form?: TaskForm; facts: "fetch" | "kept" | number }) {
+  const skill = await skillFor(input.courseId, input.skillKey);
+  if ("error" in skill) return { ok: false, error: skill.error ?? "This skill isn't published yet." } as const;
+  const forms = (skill.node.forms?.[input.stage] ?? []) as TaskForm[];
+  if (!forms.length) return { ok: false, error: `The skill has no stage "${input.stage}".` } as const;
+
+  const existing = await prisma.practiceTask.findMany({
+    where: { courseId: input.courseId, skillKey: input.skillKey, stage: input.stage, status: "PROVEN" },
+    select: { form: true, content: true },
+    orderBy: { createdAt: "desc" },
+    take: 12,
+  });
+  // The form this stage's pool has least of, unless one was asked for.
+  const form = input.form && forms.includes(input.form) ? input.form : [...forms].sort((a, b) => existing.filter((task) => task.form === a).length - existing.filter((task) => task.form === b).length)[0];
+  const { language } = skill;
+  // A number: fetch the versions, but wait at most that long for them (a request can't spare the grader's 40 s).
+  const facts =
+    typeof input.facts === "number"
+      ? await Promise.race([sandboxFacts({ fetch: true, language }), new Promise<string>((resolve) => setTimeout(() => resolve(""), input.facts as number))])
+      : await sandboxFacts({ fetch: input.facts === "fetch", language });
+  const context = [
+    ...(await taskContext(skill, input.stage, form, language)),
+    ...(facts ? [`# THE SANDBOX (the versions code runs with)\n${facts}`] : []),
+    `# EXISTING TASKS (don't repeat)\n${existing.map((task) => `- (${task.form}) ${String((task.content as TaskContent).promptEn).replace(/\s+/g, " ").slice(0, 160)}`).join("\n") || "(none yet)"}`,
+  ].join("\n\n");
+  return { ok: true, skill, forms, form, language, context } as const;
 }
 
 /**
@@ -806,26 +850,9 @@ export async function generateTask(input: {
    */
   thorough?: boolean;
 }): Promise<GenerateResult> {
-  const skill = await skillFor(input.courseId, input.skillKey);
-  if ("error" in skill) return { ok: false, error: skill.error ?? "This skill isn't published yet." };
-  const forms = (skill.node.forms?.[input.stage] ?? []) as TaskForm[];
-  if (!forms.length) return { ok: false, error: `The skill has no stage "${input.stage}".` };
-
-  const existing = await prisma.practiceTask.findMany({
-    where: { courseId: input.courseId, skillKey: input.skillKey, stage: input.stage, status: "PROVEN" },
-    select: { form: true, content: true },
-    orderBy: { createdAt: "desc" },
-    take: 12,
-  });
-  // The form this stage's pool has least of, unless one was asked for.
-  const form = input.form && forms.includes(input.form) ? input.form : [...forms].sort((a, b) => existing.filter((task) => task.form === a).length - existing.filter((task) => task.form === b).length)[0];
-  const { language } = skill;
-  const facts = await sandboxFacts({ fetch: Boolean(input.thorough), language });
-  const context = [
-    ...(await taskContext(skill, input.stage, form, language)),
-    ...(facts ? [`# THE SANDBOX (the versions code runs with)\n${facts}`] : []),
-    `# EXISTING TASKS (don't repeat)\n${existing.map((task) => `- (${task.form}) ${String((task.content as TaskContent).promptEn).replace(/\s+/g, " ").slice(0, 160)}`).join("\n") || "(none yet)"}`,
-  ].join("\n\n");
+  const prepared = await prepareTask({ ...input, facts: input.thorough ? "fetch" : "kept" });
+  if (!prepared.ok) return { ok: false, error: prepared.error };
+  const { skill, form, language, context } = prepared;
 
   const chosen = isAuthoringModel(input.model) ? input.model : DEFAULT_TASK_MODEL;
   // Leave room for the proof: running code or asking a second model takes a few seconds.
@@ -856,12 +883,7 @@ export async function generateTask(input: {
   } catch {
     return { ok: false, form, model: written.model, error: `${written.model} didn't answer with a valid task.` };
   }
-  task = withLanguage({ ...task, form }, language);
-  // Models tend to put the right option first: shuffle, the same way in both languages, and move the key with it.
-  if (form === "choice" && task.optionsEs?.length === 4 && task.optionsEn?.length === 4 && task.answerIndex !== undefined) {
-    const order = [0, 1, 2, 3].sort(() => Math.random() - 0.5);
-    task = { ...task, optionsEs: order.map((i) => task.optionsEs![i]), optionsEn: order.map((i) => task.optionsEn![i]), answerIndex: order.indexOf(task.answerIndex) };
-  }
+  task = shuffleChoice(withLanguage({ ...task, form }, language));
   const repair = input.thorough
     ? {
         max: 2,
@@ -925,6 +947,76 @@ async function repairTask(input: {
   } catch {
     return null;
   }
+}
+
+/** Models tend to put the right option first: shuffle, the same way in both languages, and move the key with it. */
+function shuffleChoice(task: TaskContent): TaskContent {
+  if (task.form !== "choice" || task.optionsEs?.length !== 4 || task.optionsEn?.length !== 4 || task.answerIndex === undefined) return task;
+  const order = [0, 1, 2, 3].sort(() => Math.random() - 0.5);
+  return { ...task, optionsEs: order.map((i) => task.optionsEs![i]), optionsEn: order.map((i) => task.optionsEn![i]), answerIndex: order.indexOf(task.answerIndex!) };
+}
+
+// --- Tasks written elsewhere (docs/practice.md, "Claude Code") -------------------------------------------------------
+
+/**
+ * Everything a writer outside the platform (a Claude Code scheduled task, lib/practice/authoring.ts) needs to write one
+ * task: the instructions and context the platform's own writer gets, the form, and the response schema of that form.
+ */
+export async function taskBrief(input: { courseId: string; skillKey: string; stage: string }) {
+  // The sandbox's versions matter to code tasks; a request waits a few seconds at most for them.
+  const prepared = await prepareTask({ ...input, facts: 6_000 });
+  if (!prepared.ok) return prepared;
+  const { form, language, context, forms } = prepared;
+  return {
+    ok: true,
+    form,
+    forms,
+    system: systemPrompt(language),
+    context,
+    instruction: `Write the ${form} task as the JSON object.`,
+    responseSchema: schemaFor(form),
+  } as const;
+}
+
+/**
+ * A task written elsewhere, proven and stored like the platform's own (proveAndStore). It is stored as REJECTED only
+ * when `final` (the writer's last try); before that a failed proof stores nothing and says why, in full, so the writer
+ * can fix the task and send it again. `writer` names the model: it starts with "claude", so DeepSeek checks questions.
+ */
+export async function submitTask(input: {
+  courseId: string;
+  skillKey: string;
+  stage: string;
+  task: unknown;
+  writer: string;
+  userId: string;
+  final: boolean;
+  deadline: number;
+}): Promise<GenerateResult> {
+  const parsed = TaskSchema.safeParse(input.task);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.slice(0, 5).map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+    return { ok: false, error: "The task doesn't match the task JSON.", detail: issues.join("\n"), fixable: true };
+  }
+  const skill = await skillFor(input.courseId, input.skillKey);
+  if ("error" in skill) return { ok: false, error: skill.error ?? "This skill isn't published yet." };
+  const forms = (skill.node.forms?.[input.stage] ?? []) as TaskForm[];
+  const form = parsed.data.form;
+  if (!forms.includes(form)) return { ok: false, error: `The stage "${input.stage}" takes ${forms.join(", ") || "no form"}, not ${form}.`, fixable: true };
+  const task = shuffleChoice(withLanguage({ ...parsed.data, form }, skill.language));
+  return proveAndStore({
+    courseId: input.courseId,
+    skillKey: input.skillKey,
+    stage: input.stage,
+    form,
+    task,
+    model: input.writer,
+    userId: input.userId,
+    deadline: input.deadline,
+    checkGraph: skill.checkGraph,
+    subject: skill.subject,
+    keepRejected: input.final,
+  });
 }
 
 // --- Admins' edits (docs/practice.md, "Editing a task") --------------------------------------------------------------

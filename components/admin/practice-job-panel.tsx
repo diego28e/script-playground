@@ -64,13 +64,23 @@ export function usePracticeJob(courseId: string) {
       return;
     }
     setJob(result.job);
-    toast.success(`Started: ${result.job.total} ${kind === "WRITE_TASKS" ? "tasks to write" : "lessons to draft"} on the server. You can close this page.`);
+    const what = `${result.job.total} ${kind === "WRITE_TASKS" ? "tasks to write" : "lessons to draft"}`;
+    const claude = result.claudeCode;
+    if (!claude) toast.success(`Started: ${what} on the server. You can close this page.`);
+    else if (claude.fired) {
+      toast.success(`Queued for Claude Code: ${what}. A run started now; you can close this page.`, {
+        duration: 12000,
+        action: claude.sessionUrl ? { label: "Open the run", onClick: () => window.open(claude.sessionUrl!, "_blank", "noopener") } : undefined,
+      });
+    } else toast.success(`Queued for Claude Code: ${what}. It didn't start now (${claude.reason}).`, { duration: 15000 });
   };
 
   const stop = async () => {
     if (!job?.active) return;
     // Shown at once; the worker finishes the items in progress, then the job reads "Stopped".
-    setJob({ ...job, status: job.status === "QUEUED" ? "STOPPED" : "STOPPING", active: job.status !== "QUEUED" });
+    // A queued job, or one Claude Code works on, stops at once (lib/practice/jobs.ts stopPracticeJob).
+    const atOnce = job.status === "QUEUED" || job.runner === "CLAUDE_CODE";
+    setJob({ ...job, status: atOnce ? "STOPPED" : "STOPPING", active: !atOnce });
     const result = await stopPracticeJobAction(job.id).catch(() => null);
     if (!result?.success) toast.error(result?.error ?? "The job couldn't be stopped. Try again.");
     void refresh();
@@ -132,7 +142,8 @@ export function PracticeJobPanel({ job }: { job: PracticeJobView | null }) {
     ) : null;
 
   if (job.active) {
-    const state = job.status === "QUEUED" ? "Waiting for the worker" : job.status === "STOPPING" ? "Stopping: finishing the items in progress" : writing ? "Writing missing tasks" : "Drafting lessons";
+    const claude = job.runner === "CLAUDE_CODE";
+    const state = job.status === "QUEUED" ? (claude ? "Waiting for a Claude Code run" : "Waiting for the worker") : job.status === "STOPPING" ? "Stopping: finishing the items in progress" : writing ? "Writing missing tasks" : "Drafting lessons";
     return (
       <div className="w-full space-y-2" role="status" aria-live="polite">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -165,7 +176,11 @@ export function PracticeJobPanel({ job }: { job: PracticeJobView | null }) {
         )}
         {struggling}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <p className="text-xs text-muted-foreground">Runs on the lab server: you can close this page and come back.</p>
+          <p className="text-xs text-muted-foreground">
+            {claude
+              ? "Written by the Claude Code scheduled task, a batch per run, and proven here: you can close this page and come back."
+              : "Runs on the lab server: you can close this page and come back."}
+          </p>
           {problems}
         </div>
       </div>

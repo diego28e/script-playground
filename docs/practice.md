@@ -107,6 +107,7 @@ end of the phases that need them.
 | Missing prerequisites: diagnosis, probes, the learner's own graph, the admin's Discovered view | `lib/practice/discovery.ts`, `lib/practice/learner.ts` (`loadLearner`, `composeLearnerGraph`), migration `add_practice_discovery` (`practice_diagnosis`, `practice_found_skill`, `practice_discovered_edge`, `practice_learner.extensions`), `components/admin/practice-discoveries.tsx` | Deployed (Amplify job 65) |
 | TypeScript practice: the course's language, the TypeScript sandbox and harness, tasks and scratchbook in TypeScript; the widgets one at a time | `lib/practice/language.ts`, `infra/lab/grader/` (`harness-ts.mjs`, `ts-sandbox/`, `server.mjs`), `lib/practice/tasks.ts`, `components/practice/` (`scratchbook.tsx`, `widgets.ts`, `practice-coach.tsx`), migration `course_practice_language` ("Languages") | Built and tried locally |
 | Going back to earlier tasks; hints by DeepSeek; editing a task by hand or with a model | `components/practice/practice-today.tsx`, `lib/practice/hints.ts`, `lib/practice/tasks.ts` (`aiEditTask`, `saveTaskEdit`), `components/admin/practice-task-editor.tsx`, migration `add_practice_hints` (`practice_hint`, `practice_task.editedFromId`) | Built and tried locally (below) |
+| Bulk work written by a Claude Code scheduled task: the authoring API, its token, the job runner, the admin's choice | `lib/practice/authoring.ts`, `app/api/authoring/next` and `/submit`, `lib/practice/claude-code.ts`, `.claude/skills/practice-authoring/SKILL.md`, migration `practice_job_runner` ("Claude Code") | Built and tried locally |
 
 **The review page.** Master-detail, so it fits one screen: the course's lessons on the left (filters for to draft,
 to review and done, and a search over lessons and skills), the chosen lesson on the right; each scrolls on its own.
@@ -390,6 +391,51 @@ that ran past Amplify's 28 s (lib/request-budget.ts) was killed. On 2026-11-10 a
   total, written, rejected and failed, about how long is left, what's in progress, and the problems (each rejected,
   failed or retrying item and why). It can be closed: opening it again shows where the job is. When the worker hasn't
   been heard from for a minute, it says so and how to check it. When a job ends, a summary stays until closed.
+
+## Claude Code
+
+Built 2026-12-09. Bulk work (drafting the remaining lessons, redrafting changed ones, writing the missing tasks) can be
+written by a **Claude Code scheduled task** instead of the worker's model calls, so it comes out of the admin's Claude
+plan rather than the platform's API credit. The admin picks **Claude Code (scheduled task)** in Admin → Practice's model
+list (shown once the server has `PRACTICE_AUTHORING_TOKEN`) and starts the job as usual. Nothing else changes: the same
+items, the same checks, the same panel, and drafts still wait for the admin's approval.
+
+- **The job** is marked `runner: CLAUDE_CODE` (migration `practice_job_runner`). The worker never takes one
+  (`runWorkerTick` and `recoverOrphans` look at `WORKER` jobs only), so the worker must run this version before the
+  first Claude Code job is started. Stop takes effect at once: an item a run holds goes back in the queue.
+- **Starting a run.** When the job starts, the platform asks the scheduled task to run now through its API trigger
+  (`CLAUDE_AUTHORING_FIRE_URL`, `CLAUDE_AUTHORING_FIRE_TOKEN`; beta header `experimental-cc-routine-2026-04-01`), with
+  the text `course=<slug> kind=<drafts|tasks>`. Without them, or when the call fails, the job waits for the task's next
+  scheduled run; the page says which.
+- **The authoring API** (`lib/practice/authoring.ts`), Bearer `PRACTICE_AUTHORING_TOKEN`, compared in constant time:
+  - `POST /api/authoring/next` (`{course?, kind?}`) claims the next item of the oldest active Claude Code job, with its
+    brief: word for word the instructions and context the platform's own writer gets (`draftBrief`, `taskBrief`: for a
+    task the form, the sandbox's versions and the latest tasks), and the response schema. Drafts come one at a time per
+    job (a draft builds on the skills of the lessons before it); tasks three at a time. An item not answered within
+    20 minutes goes back in the queue (`LEASE_MS`), and fails after three claims.
+  - `POST /api/authoring/submit` (`{item, result | skip, tries, model}`): a draft is checked and saved for review
+    (`submitDraft`, the same key and prerequisite rules); a task is proven and stored (`submitTask`, `proveAndStore`),
+    its questions checked blind by DeepSeek since the writer is Claude. A failed proof that fixing can help comes back
+    as `fix` with the sandbox's or the checker's words in full, and nothing is stored; the third try's failure is
+    stored as rejected, like the worker's after its repairs. A passing failure (the grader or the checker didn't
+    answer) puts the item back for later. `skip` fails the item with the run's reason, shown among the job's problems.
+- **The run's instructions** are in the repository (`.claude/skills/practice-authoring/SKILL.md`): the two calls, the
+  loop (at most 20 items a run), fixing from the proof's words, and never editing the repository or calling another
+  host. The scheduled task's own prompt only points to it.
+- **On claude.ai** (code.claude.com/docs/en/routines and /cloud-environments, read 2026-12-09): a cloud environment with
+  the platform's repository, Limited network access, and the token as a **network secret** for the platform's host
+  (Bearer, `Authorization`), so Anthropic's proxy adds it to the requests and the session never sees it;
+  `AUTHORING_BASE_URL` as its one environment variable; no connectors. The task has a Schedule trigger and an API
+  trigger, and runs on the admin's plan usage.
+
+Tried on 2026-12-09 locally, acting as the scheduled task with curl: no token and a wrong token got 401; a code task
+whose reference failed came back as `fix` with the failing tests, and its fixed version was proven on the grader (3
+tests, 2 wrong versions failed); a choice task was proven by DeepSeek's blind answer; a fill task with a wrong key, sent
+as the third try, was stored as rejected; a TypeScript-course lesson's draft was saved for review with a made-up
+prerequisite dropped, and the next lesson's brief listed its skills; while that draft was out, a second claim on the job
+got nothing; a malformed draft came back as `fix` with the schema's complaints; an item whose lease ran out was offered
+again; Stop on the admin page stopped the job at once, and starting "Write 162 missing tasks" with Claude Code queued
+the job and said no API trigger was set up.
 
 ## When a lesson changes
 
