@@ -422,6 +422,12 @@ items, the same checks, the same panel, and drafts still wait for the admin's ap
 - **The run's instructions** are in the repository (`.claude/skills/practice-authoring/SKILL.md`): the two calls, the
   loop (at most 20 items a run), fixing from the proof's words, and never editing the repository or calling another
   host. The scheduled task's own prompt only points to it.
+- **Between runs.** A run does its batch and ends; only the task's schedule, "Run now" or the page starts the next.
+  With nothing in progress and no word from a run for 3 minutes (`RUN_QUIET_MS`; a run beats on every claim and
+  answer), the panel reads "Claude Code's run ended", with what the last run finished, when, and how many are left,
+  and a toast says so on a page that saw the run going. "Start the next run" (`startClaudeCodeRun`, only with the API
+  trigger set up, refused while a run is working) fires the trigger again; without the trigger the panel says to use
+  "Run now". A run just started reads "A Claude Code run is starting" until it claims an item.
 - **On claude.ai** (code.claude.com/docs/en/routines and /cloud-environments, read 2026-12-09): a cloud environment with
   the platform's repository, Limited network access, and the token as a **network secret** for the platform's host
   (Bearer, `Authorization`), so Anthropic's proxy adds it to the requests and the session never sees it;

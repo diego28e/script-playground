@@ -178,7 +178,7 @@ function CourseReview({
 
   // Bulk work (drafting every remaining lesson, writing every missing task) runs as a job on the lab server's practice
   // worker (components/admin/practice-job-panel.tsx): this page starts it, stops it and shows how it's going.
-  const { job, start: startJob, stop: stopJob, starting } = usePracticeJob(course.id);
+  const { job, start: startJob, stop: stopJob, starting, startRun, startingRun } = usePracticeJob(course.id);
   const running = Boolean(job?.active) || starting;
   const [publishing, startPublish] = useTransition();
   const [approvingAll, startApproveAll] = useTransition();
@@ -431,7 +431,7 @@ function CourseReview({
             <Upload className="mr-2 h-4 w-4" /> {publishing ? "Publishing…" : `Publish version ${(course.latest?.version ?? 0) + 1}`}
           </Button>
         </div>
-        <PracticeJobPanel job={job} />
+        <PracticeJobPanel job={job} onStartRun={() => void startRun()} startingRun={startingRun} />
       </div>
 
       <div className="grid gap-5 md:h-[calc(100dvh-19.5rem)] md:min-h-[560px] md:grid-cols-[320px_minmax(0,1fr)]">

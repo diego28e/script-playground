@@ -13,6 +13,9 @@ const FIRE_BETA = "experimental-cc-routine-2026-04-01";
 /** Whether the authoring API is set up (its token): only then does the admin page offer Claude Code. */
 export const claudeCodeAvailable = () => (process.env.PRACTICE_AUTHORING_TOKEN ?? "").length >= 32;
 
+/** Whether the API trigger is set up, so the platform can start a run itself (otherwise its schedule or "Run now" does). */
+export const claudeCodeFireable = () => Boolean(process.env.CLAUDE_AUTHORING_FIRE_URL && process.env.CLAUDE_AUTHORING_FIRE_TOKEN);
+
 export type FireResult = { fired: true; sessionUrl: string | null } | { fired: false; reason: string };
 
 /** Asks the scheduled task to run now. Its text is the run's payload: the course and the kind it should work on. */

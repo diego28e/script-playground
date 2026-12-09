@@ -4,7 +4,9 @@ import { logAi } from "@/lib/ai/gemini";
 import { prisma } from "@/lib/prisma";
 import { REQUEST_BUDGET_MS } from "@/lib/request-budget";
 import { draftBrief, RESPONSE_SCHEMA as DRAFT_SCHEMA, submitDraft } from "@/lib/practice/draft";
-import { ACTIVE, claimNext, finishItem, HALTS, MAX_ATTEMPTS } from "@/lib/practice/jobs";
+import { ACTIVE, claimNext, finishItem, HALTS, LEASE_MS, MAX_ATTEMPTS } from "@/lib/practice/jobs";
+
+export { LEASE_MS };
 import { submitTask, taskBrief } from "@/lib/practice/tasks";
 
 // The authoring API (docs/practice.md, "Claude Code"): a Claude Code scheduled task works through the practice jobs an
@@ -16,8 +18,6 @@ import { submitTask, taskBrief } from "@/lib/practice/tasks";
 // The scheduled task never reaches the database or a model key: one token, PRACTICE_AUTHORING_TOKEN, opens these two
 // routes and nothing else.
 
-/** An item a run took and never finished (its session ended) goes back in the queue after this long. */
-export const LEASE_MS = 20 * 60_000;
 /** How many tries a writer gets at one item before the last one is stored as rejected. */
 export const TRIES = 3;
 

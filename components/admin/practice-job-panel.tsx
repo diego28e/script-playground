@@ -3,18 +3,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AlertTriangle, X } from "lucide-react";
-import { getPracticeJob, startPracticeJob, stopPracticeJobAction } from "@/actions/practice-jobs";
+import { AlertTriangle, CheckCircle2, Play, X } from "lucide-react";
+import { getPracticeJob, startClaudeCodeRun, startPracticeJob, stopPracticeJobAction } from "@/actions/practice-jobs";
 import type { PracticeJobView } from "@/lib/practice/jobs";
+import { Button } from "@/components/ui/button";
 import { DotLoader } from "@/components/ui/dot-loader";
 import { cn } from "@/lib/utils";
 
 // A course's practice job on the admin page (lib/practice/jobs.ts, docs/practice.md "Jobs"): the practice worker on
 // the lab server does the work; this page starts it, stops it and shows how it's going, polling every few seconds
 // while it runs. The page can be closed: the job carries on, and opening the page again shows where it is.
+// A Claude Code job moves only while a run of the scheduled task is going, a batch per run: between runs the panel says
+// the last run ended and what it did, with a button for the next one, and a toast tells the admin when a run ends.
 
 const POLL_MS = 3_000;
 const DISMISSED_KEY = "adc.practiceJob.dismissed";
+
+/** "20 drafted", "18 drafted, 2 rejected": what one run finished. */
+function runTally(run: NonNullable<PracticeJobView["lastRun"]>, noun: string) {
+  return [`${run.ok} ${noun}`, run.rejected ? `${run.rejected} rejected` : "", run.failed ? `${run.failed} failed` : ""].filter(Boolean).join(", ");
+}
 
 const duration = (seconds: number) =>
   seconds < 90 ? `${Math.max(1, Math.round(seconds))} s` : seconds < 5400 ? `${Math.round(seconds / 60)} min` : `${(seconds / 3600).toFixed(1)} h`;
@@ -32,7 +40,9 @@ export function usePracticeJob(courseId: string) {
   const router = useRouter();
   const [job, setJob] = useState<PracticeJobView | null>(null);
   const [starting, setStarting] = useState(false);
+  const [startingRun, setStartingRun] = useState(false);
   const wasActive = useRef(false);
+  const wasWaiting = useRef<boolean | null>(null);
 
   const refresh = useCallback(async () => {
     const next = await getPracticeJob(courseId).catch(() => undefined);
@@ -54,6 +64,21 @@ export function usePracticeJob(courseId: string) {
     if (wasActive.current && job && !job.active) router.refresh();
     wasActive.current = Boolean(job?.active);
   }, [job, router]);
+  // A Claude Code run ending is the admin's cue to start the next one: said once, when the page sees it happen.
+  useEffect(() => {
+    if (!job || job.runner !== "CLAUDE_CODE") {
+      wasWaiting.current = null;
+      return;
+    }
+    const waiting = job.active && job.waitingForRun;
+    const ended = wasWaiting.current === false && (waiting || !job.active);
+    wasWaiting.current = waiting;
+    if (!ended) return;
+    const noun = job.kind === "WRITE_TASKS" ? "written" : "drafted";
+    const did = job.lastRun ? runTally(job.lastRun, noun) : "nothing finished";
+    if (!job.active) toast.success(job.status === "DONE" ? `Claude Code finished the job: ${job.counts.ok} ${noun} in all.` : `The Claude Code job ended (${job.status.toLowerCase()}).`, { duration: 15000 });
+    else toast.success(`Claude Code's run ended: ${did}. ${job.counts.pending} left for the next run.`, { duration: 20000 });
+  }, [job]);
 
   const start = async (kind: "WRITE_TASKS" | "DRAFT_LESSONS", model?: string, changedOnly = false) => {
     setStarting(true);
@@ -86,11 +111,30 @@ export function usePracticeJob(courseId: string) {
     void refresh();
   };
 
-  return { job, start, stop, starting };
+  /** Starts the next Claude Code run on the job (its API trigger). */
+  const startRun = async () => {
+    if (!job) return;
+    setStartingRun(true);
+    const result = await startClaudeCodeRun(job.id).catch(() => null);
+    setStartingRun(false);
+    if (!result?.success) {
+      toast.error(result?.error ?? "The run couldn't be started. Try again.");
+      void refresh();
+      return;
+    }
+    wasWaiting.current = false;
+    setJob(result.job);
+    toast.success("The next Claude Code run is starting. You can close this page.", {
+      duration: 12000,
+      action: result.sessionUrl ? { label: "Open the run", onClick: () => window.open(result.sessionUrl!, "_blank", "noopener") } : undefined,
+    });
+  };
+
+  return { job, start, stop, starting, startRun, startingRun };
 }
 
 /** A job in progress, or how the last one ended (until closed). */
-export function PracticeJobPanel({ job }: { job: PracticeJobView | null }) {
+export function PracticeJobPanel({ job, onStartRun, startingRun = false }: { job: PracticeJobView | null; onStartRun?: () => void; startingRun?: boolean }) {
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [showProblems, setShowProblems] = useState(false);
   useEffect(() => {
@@ -141,9 +185,55 @@ export function PracticeJobPanel({ job }: { job: PracticeJobView | null }) {
       </div>
     ) : null;
 
+  // A Claude Code job between runs: the last run did its batch and ended, and nothing more happens until the next one.
+  if (job.active && job.runner === "CLAUDE_CODE" && job.waitingForRun) {
+    const left = job.counts.pending + job.counts.running;
+    const ran = job.lastRun !== null;
+    return (
+      <div role="status" aria-live="polite" className="w-full space-y-2 rounded-xl border border-emerald-500/40 bg-emerald-500/5 px-4 py-3 text-sm">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {ran ? <CheckCircle2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" /> : null}
+          <span className="font-medium">{ran ? "Claude Code's run ended" : "Waiting for a Claude Code run"}</span>
+          <span className="text-muted-foreground">
+            {job.lastRun ? `${runTally(job.lastRun, noun)} · ended ${new Date(job.lastRun.endedAt).toLocaleString()} · ` : ""}
+            {left} of {job.total} left
+          </span>
+          <span className="flex-1" />
+          {job.canStartRun && onStartRun ? (
+            <Button size="sm" onClick={onStartRun} disabled={startingRun}>
+              <Play className="size-3.5" aria-hidden="true" />
+              {startingRun ? "Starting…" : ran ? "Start the next run" : "Start a run"}
+            </Button>
+          ) : null}
+        </div>
+        <div className="h-1.5 overflow-hidden rounded-full bg-background" aria-hidden="true">
+          <div className="h-full rounded-full bg-emerald-600/70 transition-[width] duration-700" style={{ width: `${(finished / Math.max(1, job.total)) * 100}%` }} />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {job.canStartRun
+            ? `Nothing is being ${noun} now. Each run does a batch and ends; start the next one when you're ready, or leave it to the task's schedule.`
+            : `Nothing is being ${noun} now. Each run does a batch and ends: click "Run now" on the task's page on claude.ai for the next one, or give the task a schedule.`}{" "}
+          {tally} so far.
+        </p>
+        {struggling}
+        {problems}
+      </div>
+    );
+  }
+
   if (job.active) {
     const claude = job.runner === "CLAUDE_CODE";
-    const state = job.status === "QUEUED" ? (claude ? "Waiting for a Claude Code run" : "Waiting for the worker") : job.status === "STOPPING" ? "Stopping: finishing the items in progress" : writing ? "Writing missing tasks" : "Drafting lessons";
+    // A Claude Code run that was just started hasn't claimed anything yet.
+    const state =
+      job.status === "STOPPING"
+        ? "Stopping: finishing the items in progress"
+        : claude && job.running.length === 0
+          ? "A Claude Code run is starting"
+          : job.status === "QUEUED"
+            ? "Waiting for the worker"
+            : writing
+              ? "Writing missing tasks"
+              : "Drafting lessons";
     return (
       <div className="w-full space-y-2" role="status" aria-live="polite">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -178,7 +268,7 @@ export function PracticeJobPanel({ job }: { job: PracticeJobView | null }) {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <p className="text-xs text-muted-foreground">
             {claude
-              ? "Written by the Claude Code scheduled task, a batch per run, and proven here: you can close this page and come back."
+              ? "Written by the Claude Code scheduled task, a batch per run, and proven here: you can close this page. When the run ends, this says so."
               : "Runs on the lab server: you can close this page and come back."}
           </p>
           {problems}

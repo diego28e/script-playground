@@ -4,6 +4,7 @@ import { logAi } from "@/lib/ai/gemini";
 import { draftLesson } from "@/lib/practice/draft";
 import type { PublishedGraph } from "@/lib/practice/graph";
 import { generateTask } from "@/lib/practice/tasks";
+import { claudeCodeFireable } from "@/lib/practice/claude-code";
 
 // Practice jobs (docs/practice.md, "Jobs"): bulk work the admin starts and the practice worker on the lab server
 // (services/practice-worker) carries out, with no request time limit, so it keeps going with the admin page closed.
@@ -20,6 +21,15 @@ export const MAX_ATTEMPTS = 3;
 const RETRY_AFTER_MS = [30_000, 120_000];
 /** The page warns when an active job's worker has been quiet this long (it beats every few seconds while working). */
 export const WORKER_QUIET_MS = 60_000;
+/** A Claude Code run's item it took and never finished (its session ended) goes back in the queue after this long. */
+export const LEASE_MS = 20 * 60_000;
+/**
+ * A Claude Code job with nothing in progress and no word from a run for this long is between runs: the last run did its
+ * batch and ended (a run beats on every claim and every answer, a few seconds to a minute or two apart).
+ */
+export const RUN_QUIET_MS = 3 * 60_000;
+/** Finishes further apart than this belong to different runs, for "the last run wrote N". */
+const RUN_GAP_MS = 10 * 60_000;
 /** Items the problem list keeps. */
 const PROBLEMS = 200;
 /** A skill with this many rejected tasks in one job, repairs and all, is flagged: its tasks may need a live service. */
@@ -151,6 +161,7 @@ export async function jobView(courseId: string) {
   // A Claude Code job is only worked on while a scheduled run is going: quiet between runs is normal.
   const quiet = active && job.runner === "WORKER" && (job.heartbeatAt ? Date.now() - job.heartbeatAt.getTime() > WORKER_QUIET_MS : Date.now() - job.createdAt.getTime() > 30_000);
   return {
+    ...(await claudeCodeState(job, active, running)),
     id: job.id,
     kind: job.kind,
     runner: job.runner,
@@ -175,6 +186,45 @@ export async function jobView(courseId: string) {
   };
 }
 export type PracticeJobView = NonNullable<Awaited<ReturnType<typeof jobView>>>;
+
+/**
+ * Where a Claude Code job stands between its runs. A run does a batch (SKILL.md caps it) and ends; nothing starts the
+ * next one but its schedule, "Run now" or the page's button, so the page says when the last one ended and what it did.
+ *   - waitingForRun: no run is working on it now (none has started yet, or the last one ended);
+ *   - lastRun: what the last run finished, and when, found by grouping finishes that came close together;
+ *   - canStartRun: the API trigger is set up, so the page can start the next run itself.
+ */
+async function claudeCodeState(job: PracticeJob, active: boolean, running: { startedAt: Date | null }[]) {
+  if (job.runner !== "CLAUDE_CODE") return { waitingForRun: false, lastRun: null, canStartRun: false };
+  const now = Date.now();
+  // An item a run took and abandoned (its session ended) doesn't count as work in progress.
+  const live = running.some((item) => item.startedAt && now - item.startedAt.getTime() < LEASE_MS);
+  const heard = job.heartbeatAt ? now - job.heartbeatAt.getTime() < RUN_QUIET_MS : false;
+  // Starting a run counts as a sign of life (actions/practice-jobs.ts), so the page reads "starting" until it claims.
+  const waitingForRun = active && job.status !== "STOPPING" && !live && !heard;
+  const finishes = await prisma.practiceJobItem.findMany({
+    where: { jobId: job.id, status: { in: ["OK", "REJECTED", "FAILED"] }, finishedAt: { not: null } },
+    orderBy: { finishedAt: "desc" },
+    take: 500,
+    select: { finishedAt: true, status: true },
+  });
+  let lastRun: { ok: number; rejected: number; failed: number; endedAt: string } | null = null;
+  if (finishes.length) {
+    const run = [finishes[0]];
+    for (let index = 1; index < finishes.length; index++) {
+      if (run[run.length - 1].finishedAt!.getTime() - finishes[index].finishedAt!.getTime() > RUN_GAP_MS) break;
+      run.push(finishes[index]);
+    }
+    lastRun = {
+      ok: run.filter((item) => item.status === "OK").length,
+      rejected: run.filter((item) => item.status === "REJECTED").length,
+      failed: run.filter((item) => item.status === "FAILED").length,
+      // Its last finish: the heartbeat isn't, as starting the next run sets it too.
+      endedAt: finishes[0].finishedAt!.toISOString(),
+    };
+  }
+  return { waitingForRun, lastRun, canStartRun: claudeCodeFireable() };
+}
 
 // --- The worker's side --------------------------------------------------------------------------------------------
 
