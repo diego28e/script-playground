@@ -378,7 +378,11 @@ async function save(course: ParsedCourse, publish: boolean, makePrivate: boolean
         await tx.lesson.updateMany({ where: { id: { in: gone.filter((lesson) => !lesson.missingSince).map((lesson) => lesson.id) } }, data: { missingSince: new Date() } });
         return gone;
       },
-      { timeout: 60_000 },
+      // One transaction for the whole course: about three round trips per lesson, so a large course over Supabase's
+      // pooler takes minutes, not seconds (222 lessons is about 670 queries). maxWait is how long to wait for a
+      // connection before BEGIN: Prisma's default, 2 s, is shorter than opening a first TLS connection through the
+      // pooler can take ("P2028: Unable to start a transaction in the given time").
+      { maxWait: 30_000, timeout: 10 * 60_000 },
     );
     if (keptEdits.length) {
       console.log(`  kept the edits an admin approved, which the repository doesn't have yet (Edit with AI, "Download the lesson file" to add them): ${keptEdits.length}: ${keptEdits.join(", ")}`);
