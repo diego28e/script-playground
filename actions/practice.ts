@@ -9,10 +9,11 @@ import { AUTHORING_MODELS } from "@/lib/ai/gemini";
 import { claudeCodeAvailable } from "@/lib/practice/claude-code";
 import { addDiscoveryToCourse, courseDiscoveries, setDiscoveryStatus, type CourseDiscovery } from "@/lib/practice/discovery";
 import { draftLesson, normaliseKey } from "@/lib/practice/draft";
-import { publishGraph, type PublishedGraph } from "@/lib/practice/graph";
+import { publishGraph } from "@/lib/practice/graph";
 import { aiEditTask, generateTask, saveTaskEdit, type TaskContent, type TaskForm } from "@/lib/practice/tasks";
 import { recheckCodeFlags, type RecheckResult } from "@/lib/practice/recheck";
 import { REQUEST_BUDGET_MS } from "@/lib/request-budget";
+import { publishedGraph } from "@/lib/practice/published-graph";
 
 // The practice skill graph's admin page (/admin/practice, docs/practice.md): draft each lesson's skills with a model,
 // edit and approve them, then publish a version for learners.
@@ -38,7 +39,8 @@ export async function getPracticeGraph() {
       slug: true,
       status: true,
       practiceLanguage: true,
-      skillGraphs: { orderBy: { version: "desc" }, take: 1, select: { version: true, skillCount: true, edgeCount: true, publishedAt: true, graph: true } },
+      // Not the graph itself: it's large, and publishedGraph keeps it in memory per version.
+      skillGraphs: { orderBy: { version: "desc" }, take: 1, select: { version: true, skillCount: true, edgeCount: true, publishedAt: true } },
       modules: {
         orderBy: { position: "asc" },
         select: {
@@ -81,13 +83,14 @@ export async function getPracticeGraph() {
   const counts = await prisma.practiceTask.groupBy({ by: ["courseId", "skillKey", "stage"], where: { status: "PROVEN" }, _count: { _all: true } });
   // Missing prerequisites learners' diagnoses proposed that wait for the admin's decision.
   const discovered = await prisma.practiceDiscoveredEdge.groupBy({ by: ["courseId"], where: { status: "PROPOSED" }, _count: { _all: true } });
+  const graphs = new Map(await Promise.all(courses.filter((course) => course.skillGraphs.length).map(async (course) => [course.id, (await publishedGraph(course.id))?.published.graph ?? null] as const)));
   return {
     models: AUTHORING_MODELS.map(({ model, label }) => ({ id: model, label })),
     // Bulk work can run in the Claude Code scheduled task once the authoring API has its token (docs/practice.md).
     claudeCode: claudeCodeAvailable(),
     courses: courses.map(({ skillGraphs, ...course }) => {
       const latest = skillGraphs[0] ?? null;
-      const graph = latest ? (latest.graph as unknown as PublishedGraph).graph : null;
+      const graph = graphs.get(course.id) ?? null;
       const stages: Record<string, string[]> = Object.fromEntries((graph?.skills ?? []).map((skill) => [skill.id, ladderOrder(Object.keys(skill.forms ?? {}))]));
       const tasks: Record<string, Record<string, number>> = {};
       for (const row of counts.filter((entry) => entry.courseId === course.id)) (tasks[row.skillKey] ??= {})[row.stage] = row._count._all;

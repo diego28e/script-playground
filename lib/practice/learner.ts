@@ -9,6 +9,7 @@ import { gradeCode, type GradeTest } from "@/lib/practice/grader";
 import { practiceLanguage, type Diagnostic } from "@/lib/practice/language";
 import { normaliseAnswer, sameOutput, courseSubject, type TaskContent } from "@/lib/practice/tasks";
 import { canGrade, gradeExplanation, type PointMade } from "@/lib/practice/explain";
+import { publishedGraph } from "@/lib/practice/published-graph";
 
 // A learner's daily practice (docs/practice.md, "A session"): lk-practice plans the set from the learner's state, the
 // skills of the lessons they've completed and the proven task pool; each answer is graded here (questions against the
@@ -35,8 +36,9 @@ export function localDay(timeZone: string | undefined, at = new Date()): string 
 }
 
 export async function latestGraph(courseId: string) {
-  const version = await prisma.skillGraphVersion.findFirst({ where: { courseId }, orderBy: { version: "desc" }, select: { version: true, graph: true } });
-  return version && { version: version.version, published: version.graph as unknown as PublishedGraph };
+  // Read once per version and kept in memory (lib/practice/published-graph.ts): it's large, and read on every request.
+  const latest = await publishedGraph(courseId);
+  return latest && { version: latest.version, published: latest.published };
 }
 
 /** What the platform shows of a skill; `found` for one a diagnosis named that the course doesn't teach. */

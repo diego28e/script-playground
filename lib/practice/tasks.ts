@@ -10,6 +10,7 @@ import type { PublishedGraph } from "@/lib/practice/graph";
 import { gradeCode, type GradeOutcome } from "@/lib/practice/grader";
 import { gradeExplanation } from "@/lib/practice/explain";
 import { COMPILE_CHECK, LANGUAGE, PRACTICE_LANGUAGES, practiceLanguage, type PracticeLanguage } from "@/lib/practice/language";
+import { publishedGraph } from "@/lib/practice/published-graph";
 
 // Practice tasks (docs/practice.md, "Tasks"): a model writes one task for one skill at one stage; the platform proves it
 // (code runs on the grader: the reference passes and wrong code fails; a question is answered blind by a second
@@ -634,9 +635,9 @@ export type GenerateResult =
 
 /** The skill a task practises: its node (published, or a skill a diagnosis found), its lesson, and a graph to check items with. */
 async function skillFor(courseId: string, skillKey: string) {
-  const version = await prisma.skillGraphVersion.findFirst({ where: { courseId }, orderBy: { version: "desc" }, select: { graph: true } });
+  const version = await publishedGraph(courseId);
   if (!version) return { error: "Publish a version of the skill graph first: tasks are written for published skills." } as const;
-  const published = version.graph as unknown as PublishedGraph;
+  const published = version.published;
   let node: SkillNode | undefined = published.graph.skills.find((skill) => skill.id === skillKey);
   let meta: { lessonId: string } | undefined = published.skills[skillKey];
   // A skill a diagnosis found, which the course doesn't teach (docs/practice.md, "Missing prerequisites").

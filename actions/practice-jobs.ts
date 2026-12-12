@@ -1,7 +1,6 @@
 "use server";
 
 import { headers } from "next/headers";
-import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { CLAUDE_CODE_MODEL, claudeCodeAvailable, fireClaudeCode } from "@/lib/practice/claude-code";
@@ -74,11 +73,13 @@ export async function stopPracticeJobAction(jobId: string): Promise<Result> {
   return { success: true };
 }
 
-/** The course's latest job, for the page to show (polled while one is active). */
+/**
+ * The course's latest job, for the page to show (polled while one is active). It must not revalidate the page: a
+ * server action that does re-renders the whole page in its answer, and this page reads every course's lessons and
+ * skills, so a poll every few seconds read gigabytes an hour from the database. The page refreshes its own counts
+ * now and then instead (components/admin/practice-job-panel.tsx).
+ */
 export async function getPracticeJob(courseId: string): Promise<PracticeJobView | null> {
   if (!(await requireAdmin())) return null;
-  const job = await jobView(courseId);
-  // The page's counts (tasks per stage, drafted lessons) follow the job's progress.
-  if (job?.active) revalidatePath("/admin/practice");
-  return job;
+  return jobView(courseId);
 }

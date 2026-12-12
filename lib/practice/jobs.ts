@@ -2,9 +2,9 @@ import { Prisma, type PracticeJob, type PracticeJobItem, type PracticeJobKind, t
 import { prisma } from "@/lib/prisma";
 import { logAi } from "@/lib/ai/gemini";
 import { draftLesson } from "@/lib/practice/draft";
-import type { PublishedGraph } from "@/lib/practice/graph";
 import { generateTask } from "@/lib/practice/tasks";
 import { claudeCodeFireable } from "@/lib/practice/claude-code";
+import { publishedGraph } from "@/lib/practice/published-graph";
 
 // Practice jobs (docs/practice.md, "Jobs"): bulk work the admin starts and the practice worker on the lab server
 // (services/practice-worker) carries out, with no request time limit, so it keeps going with the admin page closed.
@@ -30,8 +30,8 @@ export const LEASE_MS = 20 * 60_000;
 export const RUN_QUIET_MS = 3 * 60_000;
 /** Finishes further apart than this belong to different runs, for "the last run wrote N". */
 const RUN_GAP_MS = 10 * 60_000;
-/** Items the problem list keeps. */
-const PROBLEMS = 200;
+/** Items the problem list keeps: it's sent on every poll. */
+const PROBLEMS = 50;
 /** A skill with this many rejected tasks in one job, repairs and all, is flagged: its tasks may need a live service. */
 const STRUGGLING = 3;
 
@@ -44,9 +44,9 @@ const log = (event: string, entry: Record<string, unknown>) => logAi("info", { e
 
 /** The course's published stages that have no proven task yet, in course order. */
 async function missingStages(courseId: string): Promise<{ skillKey: string; stage: string }[]> {
-  const latest = await prisma.skillGraphVersion.findFirst({ where: { courseId }, orderBy: { version: "desc" }, select: { graph: true } });
+  const latest = await publishedGraph(courseId);
   if (!latest) return [];
-  const graph = (latest.graph as unknown as PublishedGraph).graph;
+  const graph = latest.published.graph;
   const counts = await prisma.practiceTask.groupBy({ by: ["skillKey", "stage"], where: { courseId, status: "PROVEN" }, _count: { _all: true } });
   const proven = new Set(counts.map((row) => `${row.skillKey}\u0000${row.stage}`));
   return graph.skills.flatMap((skill) => ladderOrder(Object.keys(skill.forms ?? {})).filter((stage) => !proven.has(`${skill.id}\u0000${stage}`)).map((stage) => ({ skillKey: skill.id, stage })));

@@ -9,6 +9,7 @@ import { normaliseKey } from "@/lib/practice/draft";
 import { tutorSkillForms } from "@/lib/practice/graph";
 import { practiceLanguage, type PracticeLanguage } from "@/lib/practice/language";
 import { loadLearner } from "@/lib/practice/learner";
+import { publishedGraph } from "@/lib/practice/published-graph";
 
 // Practice from the tutor (docs/practice.md, "Practice from the tutor"). In the lab, when the tutor closes a detour or
 // the learner asks for more practice on something, the panel offers "practise this in a few days"; the click stores a
@@ -175,9 +176,7 @@ export async function resolveNextTutorRequest(userId: string, courseId: string, 
   const loaded = await loadLearner(userId, courseId);
   if (!loaded) return giveUp("no published graph");
   const { graph } = loaded.published;
-  const base = (await prisma.skillGraphVersion.findFirst({ where: { courseId }, orderBy: { version: "desc" }, select: { graph: true } }))?.graph as unknown as {
-    graph: { skills: SkillNode[] };
-  } | null;
+  const base = (await publishedGraph(courseId))?.published ?? null;
   const courseSkillIds = new Set((base?.graph.skills ?? []).map((skill) => skill.id));
   const [lesson, foundRows, course] = await Promise.all([
     prisma.lesson.findUnique({ where: { id: request.lessonId }, select: { code: true, title: true, objectives: true } }),

@@ -16,7 +16,12 @@ import { cn } from "@/lib/utils";
 // A Claude Code job moves only while a run of the scheduled task is going, a batch per run: between runs the panel says
 // the last run ended and what it did, with a button for the next one, and a toast tells the admin when a run ends.
 
+/** While work is going: the job's own view is small. */
 const POLL_MS = 3_000;
+/** A Claude Code job between runs: nothing changes until the next run starts. */
+const IDLE_POLL_MS = 20_000;
+/** The page's own counts (drafted lessons, tasks per stage) are read again at most this often while a job runs. */
+const PAGE_REFRESH_MS = 60_000;
 const DISMISSED_KEY = "adc.practiceJob.dismissed";
 
 /** "20 drafted", "18 drafted, 2 rejected": what one run finished. */
@@ -54,16 +59,50 @@ export function usePracticeJob(courseId: string) {
     const first = setTimeout(() => void refresh(), 0);
     return () => clearTimeout(first);
   }, [refresh]);
+  // Polled while a job is active, more slowly between Claude Code runs, and not at all while the tab is hidden.
+  const idle = Boolean(job?.active && job.runner === "CLAUDE_CODE" && job.waitingForRun);
   useEffect(() => {
     if (!job?.active) return;
-    const timer = setInterval(() => void refresh(), POLL_MS);
-    return () => clearInterval(timer);
-  }, [job?.active, refresh]);
-  // When a job ends, the page's counts (tasks per stage, drafted lessons) are read again.
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, idle ? IDLE_POLL_MS : POLL_MS);
+    const onShow = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onShow);
+    };
+  }, [job?.active, idle, refresh]);
+  // The page's counts (tasks per stage, drafted lessons) follow the job: read again when it ends, when a Claude Code
+  // run ends, and otherwise at most once a minute while items finish. That reads every course's lessons and skills,
+  // so it's never done on every poll.
+  const finishedCount = job ? job.counts.ok + job.counts.rejected + job.counts.failed : 0;
+  const lastPageRefresh = useRef(0);
+  // The count the page's data last matched; null until the job is first seen (the page has just loaded it).
+  const refreshedAt = useRef<number | null>(null);
   useEffect(() => {
-    if (wasActive.current && job && !job.active) router.refresh();
+    const ended = wasActive.current && job && !job.active;
     wasActive.current = Boolean(job?.active);
-  }, [job, router]);
+    if (!job) return;
+    if (refreshedAt.current === null) {
+      refreshedAt.current = finishedCount;
+      lastPageRefresh.current = Date.now();
+      return;
+    }
+    if (ended || (idle && finishedCount !== refreshedAt.current)) {
+      refreshedAt.current = finishedCount;
+      lastPageRefresh.current = Date.now();
+      router.refresh();
+      return;
+    }
+    if (job?.active && finishedCount !== refreshedAt.current && Date.now() - lastPageRefresh.current >= PAGE_REFRESH_MS) {
+      refreshedAt.current = finishedCount;
+      lastPageRefresh.current = Date.now();
+      router.refresh();
+    }
+  }, [job, idle, finishedCount, router]);
   // A Claude Code run ending is the admin's cue to start the next one: said once, when the page sees it happen.
   useEffect(() => {
     if (!job || job.runner !== "CLAUDE_CODE") {
